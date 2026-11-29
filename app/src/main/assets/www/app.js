@@ -390,6 +390,7 @@
       const a = sn.a, extra = await gatherExtra(a, sn.d).catch(() => null);
       if (!extra) { const dt = $('#dot-' + a.id); if (dt) dt.className = 'dot ' + quickKind[a.id]; return; } // sin análisis completo: el de precio
       const ev = A.evaluate(sn.d, extra), b = A.bucketOf(ev.score), el = $('#sg-' + a.id);
+      if (b === 'buy' || b === 'acc' || aheadV[a.yahoo]) datesAhead(a.yahoo, a).then(l => noteAhead(a.yahoo, a.name, a.id, b, l)).catch(() => {});
       if (!el || current.name !== 'cartera') return;
       const dot = $('#dot-' + a.id); if (dot) dot.className = 'dot ' + ev.kind;
       // Solo las señales fuertes (Comprar / Reducir): la flecha ocupa el sitio del punto de color.
@@ -766,6 +767,8 @@
     const verdict = bt ? A.backtestVerdict(bt, techScore) : null;
     if (verdict && verdict.weak && ev.confidence.level !== 'Baja') { ev.confidence.level = ev.confidence.level === 'Alta' ? 'Media' : 'Baja'; ev.confidence.text += ' Se baja un nivel porque en la prueba histórica esta señal no funcionó bien en este activo.'; }
     const sc = ev.scenario;
+    const ahead = await datesAhead(a.yahoo, assets.includes(a) ? a : null).catch(() => []);
+    noteAhead(a.yahoo, a.name, assets.includes(a) ? a.id : null, A.bucketOf(ev.score), ahead);
     const ccy = d.meta.currency || '';
     const today = new Date().toISOString().slice(0, 10);
     const watch = [];
@@ -788,7 +791,8 @@
           <div style="position:absolute;top:-6px;left:calc(${pos.toFixed(1)}% - 4px);width:8px;height:28px;border-radius:4px;background:#fff;box-shadow:0 0 0 2px #0b1220"></div></div>
         <div class="small muted" style="display:grid;grid-template-columns:repeat(5,1fr);text-align:center">${[['sell', 'Reducir'], ['caut', 'Precaución'], ['hold', 'Mantener'], ['acc', 'Acumular'], ['buy', 'Comprar']].map(([k, l]) => `<span style="${A.bucketOf(ev.score) === k ? 'font-weight:700;color:var(--text)' : ''}">${l}</span>`).join('')}</div>
         <div class="small" style="margin-top:10px">Confianza: <b>${'●'.repeat(dots)}${'○'.repeat(3 - dots)} ${ev.confidence.level.toLowerCase()}</b> · ${esc(ev.confidence.text)}</div>
-        ${ev.whyList && ev.whyList.length ? `<div class="small" style="margin-top:6px"><b>Lo que más pesa:</b>${ev.whyList.map(x => `<div class="${x.pro ? 'up' : 'down'}" style="margin-top:3px">${x.pro ? '✓ A favor' : '✗ En contra'}: <span style="color:var(--text)">${esc(x.text)}</span></div>`).join('')}</div>` : ''}</div>
+        ${ev.whyList && ev.whyList.length ? `<div class="small" style="margin-top:6px"><b>Lo que más pesa:</b>${ev.whyList.map(x => `<div class="${x.pro ? 'up' : 'down'}" style="margin-top:3px">${x.pro ? '✓ A favor' : '✗ En contra'}: <span style="color:var(--text)">${esc(x.text)}</span></div>`).join('')}</div>` : ''}
+        ${beforeHtml(ahead, A.bucketOf(ev.score))}</div>
       ${bt ? (() => { const st = bt.strategy, yr = new Date(st.from * 1000).getFullYear();
         const cov = bt.calib && bt.calib[13] ? bt.calib[13].coverage : null;
         return `<div class="card"><h2>¿Ha funcionado antes?</h2>
@@ -1189,7 +1193,13 @@
     const up = ev.filter(e => e.date >= today && e.date <= limit).sort((x, y) => x.date.localeCompare(y.date));
     const icon = { macro: '🏦', res: '📊', div: '💶' };
     let lastMonth = '';
-    view.innerHTML = `${notifCfg().on && notifCfg().ev ? '<div class="card small">🔔 Te avisaremos en el móvil el día antes de los resultados de tus empresas y de los eventos de impacto alto.</div>' : '<div class="card small muted">🔔 Puedes recibir un aviso el día antes de cada evento importante: actívalo en Ajustes &gt; Notificaciones.</div>'}<div class="card"><h2>⚠️ Eventos clave que pueden mover mucho el precio</h2>${keyHtml || '<div class="muted">Ninguno próximo.</div>'}
+    const td0 = today, sigs = Object.entries(aheadV).map(([sym, v]) => Object.assign({ sym }, v, { list: (v.list || []).filter(e => e.date >= td0 && e.kind !== 'div') }))
+      .filter(v => v.list.length && Date.now() - v.at < 3 * 86400000).sort((x, y) => x.list[0].date.localeCompare(y.list[0].date));
+    const sigHtml = sigs.length ? `<div class="card"><h2>⏳ Señal de compra con una fecha cerca</h2>
+      <div class="small muted" style="margin-bottom:6px">Activos con señal de compra que tienen antes un evento que puede mover mucho el precio. Si compras para poco tiempo, plantéate vender o poner un precio de salida (stop) antes de esa fecha. A largo plazo no hace falta vender. Toca uno para ver su ficha.</div>
+      ${sigs.map(v => `<div class="reason ag-sig" data-id="${esc(v.id || '')}" data-sym="${esc(v.sym)}" data-nm="${esc(v.name)}" style="cursor:pointer">${v.b === 'buy' ? '💰' : '🟢'} <b>${esc(v.name)}</b>: vender antes del <b>${fdS(v.list[0].date)}</b> si compras para poco tiempo (${v.list[0].kind === 'res' ? 'presenta resultados' : esc(v.list[0].title)}, ${inDays(v.list[0].date)}) ›</div>`).join('')}</div>` : '';
+    const sigSym = new Set(sigs.map(v => v.sym));
+    view.innerHTML = `${sigHtml}${notifCfg().on && notifCfg().ev ? '<div class="card small">🔔 Te avisaremos en el móvil el día antes de los resultados de tus empresas y de los eventos de impacto alto.</div>' : '<div class="card small muted">🔔 Puedes recibir un aviso el día antes de cada evento importante: actívalo en Ajustes &gt; Notificaciones.</div>'}<div class="card"><h2>⚠️ Eventos clave que pueden mover mucho el precio</h2>${keyHtml || '<div class="muted">Ninguno próximo.</div>'}
       <div class="small muted">Para invertir a largo plazo, lo normal es no vender por un evento concreto, sino evitar comprar justo antes y no tener demasiado peso en un solo activo. La lista se actualiza sin instalar versiones nuevas.</div></div>
       <div class="card"><h2>Calendario completo (6 meses)</h2>
       ${up.map(e => {
@@ -1198,9 +1208,10 @@
         const head = month !== lastMonth ? `<h3 style="text-transform:capitalize">${month}</h3>` : '';
         lastMonth = month;
         const days = Math.round((dt - Date.now()) / 86400000);
-        return head + `<div class="reason">${icon[e.kind]} <b>${dt.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' })}</b> ${esc(e.label)}${e.est ? ' <span class="badge">estimada</span>' : ''} <span class="muted small">${days <= 0 ? 'hoy' : 'en ' + days + ' d'}</span></div>`;
+        return head + `<div class="reason">${icon[e.kind]} <b>${dt.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' })}</b> ${esc(e.label)}${e.est ? ' <span class="badge">estimada</span>' : ''}${e.a && sigSym.has(e.a.yahoo) && e.kind !== 'div' ? ' <span class="badge warn">⏳ señal de compra</span>' : ''} <span class="muted small">${days <= 0 ? 'hoy' : 'en ' + days + ' d'}</span></div>`;
       }).join('') || '<div class="muted">Sin fechas.</div>'}</div>
       <div class="small muted">Las fechas de resultados y dividendos son de Yahoo Finance cuando están disponibles; si no, se estiman a partir de la última presentación. Las de la Fed y el BCE son oficiales. Antes de un resultado o una decisión de tipos el precio suele moverse más de lo normal.</div>`;
+    view.querySelectorAll('.ag-sig').forEach(el => el.onclick = () => { if (el.dataset.id) { go('detalle', el.dataset.id); current.tab = 'analisis'; render(); } else openExternal({ name: el.dataset.nm, yahoo: el.dataset.sym }); });
   }
   /** Resultados y dividendos de cada activo (Yahoo, o la SEC si Yahoo no da fecha) y reuniones de bancos centrales. */
   async function assetEvents() {
@@ -1234,8 +1245,9 @@
   }
   /** Lo que se avisa en el móvil: resultados de tus empresas y eventos de impacto alto que te afectan, en las próximas 3 semanas. */
   let evFeedV = load('evFeedV', []);
+  let aheadV = load('aheadV', {});
   async function eventFeed() {
-    return cached('evfeed:' + assets.length, 720, async () => {
+    return cached('evfeed:' + assets.length + ':' + Object.keys(aheadV).sort().join(','), 720, async () => {
       const today = new Date().toISOString().slice(0, 10), lim = new Date(Date.now() + 21 * 86400000).toISOString().slice(0, 10);
       const [ev, kev] = await Promise.all([assetEvents(), keyEvents().catch(() => [])]);
       const held = assets.filter(a => { try { return window.Portfolio.position(a).qty > 0; } catch (e) { return false; } });
@@ -1246,6 +1258,16 @@
         const aff = held.filter(a => eventAffects(e, a)); if (!aff.length) return;
         out.push({ k: 'ev:' + e.date + ':' + e.title, date: e.date, id: aff.length === 1 ? aff[0].id : null, type: e.type || 'macro', title: e.title,
           text: ((e.themes || []).includes('todos') ? 'Afecta a toda tu cartera. ' : 'Afecta a ' + aff.map(a => a.name).join(', ') + '. ') + 'Si pensabas comprar, esperar a conocer el resultado evita entrar justo antes de un salto.' });
+      });
+      // Activos que tienes con señal de compra y un evento cerca: el aviso del día antes dice que, si compraste para poco tiempo, es el momento de vender.
+      held.forEach(a => {
+        const v = aheadV[a.yahoo]; if (!v) return;
+        (v.list || []).filter(e => e.kind !== 'div' && e.date >= today && e.date <= lim).forEach(e => {
+          const tip = `${a.name} tiene señal de compra, pero ${e.kind === 'res' ? 'ese día presenta resultados y el precio puede saltar un 5-15%' : e.title + ' suele mover mucho el precio'}. Si compraste para una subida corta, plantéate vender o poner un precio de salida (stop) hoy. Si inviertes a largo plazo, no hace falta vender.`;
+          const same = e.kind === 'res' && out.find(o => o.type === 'res' && o.id === a.id && o.date === e.date);
+          if (same) { same.title = `${a.name} presenta resultados: vender antes si compraste para poco tiempo`; same.text = tip; same.type = 'vender'; }
+          else out.push({ k: 'vd:' + a.id + ':' + e.date, date: e.date, id: a.id, sym: a.yahoo, type: 'vender', title: `${a.name}: vender antes si compraste para poco tiempo`, text: tip });
+        });
       });
       return out.sort((x, y) => x.date.localeCompare(y.date));
     });
@@ -1283,6 +1305,49 @@
     const dt = new Date(date + 'T12:00:00').toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
     return `<div class="signal y small" style="margin-top:6px">⚠️ <b>Presenta resultados ${days <= 0 ? 'hoy' : days === 1 ? 'mañana' : 'en ' + days + ' días'}</b> (${dt}${est ? ', aprox.' : ''}). Ese día el precio puede moverse un 5-15%. Si quieres comprar, es más prudente esperar a después o entrar con poco.</div>`;
   }
+
+  /** Fechas de los próximos 30 días que pueden mover mucho el precio: resultados, ex-dividendo y eventos de impacto alto que le afectan. */
+  async function datesAhead(sym, a) {
+    return cached('ahead:' + sym, 360, async () => {
+      const today = new Date().toISOString().slice(0, 10), lim = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+      const iso = t => new Date(t * 1000).toISOString().slice(0, 10), out = [];
+      const crypto = /-USD$/.test(sym) || (a && isCrypto(a));
+      if (!crypto && !/=F$|=X$|^\^/.test(sym)) {
+        const ys = await yahooSummary(sym).catch(() => null);
+        const t = ys && (ys.earnings || []).find(x => x * 1000 > Date.now() - 86400000);
+        if (t) out.push({ date: iso(t), kind: 'res', title: 'presenta resultados' });
+        if (ys && ys.exDiv) out.push({ date: iso(ys.exDiv), kind: 'div', title: 'fecha ex-dividendo', y: ys.divYield || null });
+      }
+      const kev = await keyEvents().catch(() => []);
+      kev.filter(e => e.impact === 'alto' && e.date >= today && e.date <= lim && eventAffects(e, a || { themes: crypto ? ['cripto'] : [] })).slice(0, 2)
+        .forEach(e => out.push({ date: e.date, kind: 'macro', title: e.title, est: !!e.approx }));
+      return out.filter(e => e.date >= today && e.date <= lim).sort((x, y) => x.date.localeCompare(y.date));
+    });
+  }
+  /** Se guarda qué activos tienen señal de compra con una fecha cerca, para enlazar Oportunidades, la ficha y la Agenda. */
+  function noteAhead(sym, name, id, b, list) {
+    if ((b === 'buy' || b === 'acc') && list && list.some(e => e.kind !== 'div')) aheadV[sym] = { name, id: id || null, b, list, at: Date.now() };
+    else delete aheadV[sym];
+    save('aheadV', aheadV);
+    clearTimeout(noteAhead.t); noteAhead.t = setTimeout(() => refreshEvents(), 3000); // que el aviso del móvil quede al día
+  }
+  const fdS = d => new Date(d + 'T12:00:00').toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' });
+  const inDays = d => { const n = Math.round((new Date(d + 'T12:00:00') - Date.now()) / 86400000); return n <= 0 ? 'hoy' : n === 1 ? 'mañana' : 'en ' + n + ' días'; };
+  /** El aviso, según la señal: con señal de compra, «vender antes de» si se compra para poco tiempo. */
+  function beforeHtml(list, b, link = true) {
+    if (!list || !list.length) return '';
+    const buy = b === 'buy' || b === 'acc';
+    const rows = list.map(e => {
+      const when = `${fdS(e.date)}${e.est ? ', aprox.' : ''}`;
+      if (e.kind === 'div') return `<div style="margin-top:4px">💶 <b>Ex-dividendo el ${when}</b> (${inDays(e.date)})${e.y ? `, rentabilidad ${num(e.y * 100, 1)}%` : ''}. Ese día el precio baja lo que paga el dividendo: no es una pérdida, porque te lo ingresan (aunque tributa). Para cobrarlo hay que tener las acciones antes de esa fecha. Vender antes no te ahorra nada.</div>`;
+      const why = e.kind === 'res' ? 'presenta resultados, y ese día el precio puede saltar un 5-15% en cualquier sentido' : `${esc(e.title)}, que suele mover mucho los mercados`;
+      return buy ? `<div style="margin-top:4px">⏳ <b>Vender antes del ${when} si compras para poco tiempo</b> (${inDays(e.date)}): ${why}. La señal de compra mira a meses vista. Si buscas una subida corta, plantéate vender o poner un precio de salida (stop) antes de esa fecha. Si aún no has comprado, puedes esperar a después o entrar con poco. Si inviertes a largo plazo, no hace falta vender.</div>`
+        : `<div style="margin-top:4px">📅 <b>${when}</b> (${inDays(e.date)}): ${why}. Evita comprar justo antes.</div>`;
+    }).join('');
+    return `<div class="signal y small" style="margin-top:6px">${rows}${link ? '<button class="btn sec" data-go="agenda" style="margin-top:6px">📅 Ver en la Agenda</button>' : ''}</div>`;
+  }
+  // Enlaces a otra pestaña desde cualquier tarjeta (por ejemplo, «Ver en la Agenda»).
+  document.addEventListener('click', e => { const g = e.target.closest && e.target.closest('[data-go]'); if (!g) return; e.stopPropagation(); e.preventDefault(); stack.length = 0; current = { name: g.dataset.go }; render(); }, true);
 
   // ---------- Vista: Renta ----------
   function renderTax() {
@@ -1443,7 +1508,7 @@
   function oppOut(r, i, del) {
     return `<div class="opp" data-open="${esc(r.ownId || '')}" data-sym="${esc(r.w.yahoo)}" data-nm="${esc(r.w.name)}"><div class="row"><span class="badge">${del ? '★' : i + 1}</span><b class="grow" style="font-size:16px">${esc(r.w.name)}</b><span class="dot ${r.kind}"></span>${del ? `<button class="icon" data-wdel="${esc(del)}">✕</button>` : ''}</div>
       <div class="small muted">${esc(r.w.tag)} · ${esc(r.w.yahoo)}${r.y1 != null ? ` · último año <span class="${cls(r.y1)}">${pctS(r.y1)}</span>` : ''}</div>
-      <div class="kv" style="margin-top:8px"><div><span>Precio ahora</span><b>${num(r.pxEur, 2)} €</b></div><div><span>Entrada recomendada</span><b class="up">${num(r.limit, 2)} €</b></div></div>${evWarn(r.earn)}
+      <div class="kv" style="margin-top:8px"><div><span>Precio ahora</span><b>${num(r.pxEur, 2)} €</b></div><div><span>Entrada recomendada</span><b class="up">${num(r.limit, 2)} €</b></div></div>${beforeHtml(r.ahead, r.b) || evWarn(r.earn)}
       ${paHtml({ sym: r.w.yahoo, name: r.w.name, id: r.ownId, pxEur: r.pxEur, fx: r.fx, limit: r.limit })}
       ${targetBlock(r.pxEur, r.limit, r.bt, r.b, r.pr)}
       <div class="small" style="margin-top:4px">Señal: <b class="${r.score > 0 ? 'up' : r.score < 0 ? 'down' : ''}">${strength(r.score)}</b> · «${esc(r.label)}»${r.night ? ' (revisión de anoche, precio en dólares pasado a euros)' : ''}.</div>
@@ -1541,19 +1606,22 @@
       return `<div class="opp" data-open="${esc(r.a.id)}"><div class="row"><span class="badge">${i + 1}</span><b class="grow" style="font-size:16px">${esc(r.a.name)}</b><span class="dot ${r.ev.kind}"></span></div>
         <div class="kv" style="margin-top:8px"><div><span>Pesa ahora / propuesto</span><b>${num(r.g.cw * 100, 1)}% → ${num(r.g.tw * 100, 1)}%</b></div>${amt ? `<div><span>Cuánto, orientativo</span><b>${eur(amt)}</b></div>` : ''}
         <div><span>Precio ahora</span><b>${num(r.pxEur, 2)} €</b></div><div><span>Entrada recomendada</span><b class="up">${num(r.limit, 2)} €</b></div></div>
-        <div class="small" style="margin-top:6px">${when}</div>${(pl => pl ? `<div class="small" style="margin-top:4px">📅 Ya tienes un plan de ${eur(+pl.eur)} el día ${pl.day}: lo de arriba sería además del plan.</div>` : '')(plans().find(p => p.id === r.a.id))}${evWarn(earn[r.a.yahoo])}
+        <div class="small" style="margin-top:6px">${when}</div>${(pl => pl ? `<div class="small" style="margin-top:4px">📅 Ya tienes un plan de ${eur(+pl.eur)} el día ${pl.day}: lo de arriba sería además del plan.</div>` : '')(plans().find(p => p.id === r.a.id))}${beforeHtml(ahead[r.a.yahoo], r.b) || evWarn(earn[r.a.yahoo])}
         ${paHtml({ sym: r.a.yahoo, name: r.a.name, id: r.a.id, pxEur: r.pxEur, fx: r.sn.fx, limit: r.limit })}
         ${targetBlock(r.pxEur, r.limit, r.bt, r.b, prob[r.a.yahoo])}
         <div class="small muted" style="margin-top:4px">Señal de la app: «${esc(r.ev.label)}».</div>${factorsHtml(r.ev, r.extra)}</div>`;
     };
     // Resultados en los próximos 14 días (para no entrar justo antes) y eventos de impacto alto de esta semana.
-    const earn = {}, prob = {};
+    const earn = {}, prob = {}, ahead = {};
     const shown = [...balance.map(r => r.a.yahoo), ...clear.map(r => r.w.yahoo), ...own.filter(Boolean).map(r => r.w.yahoo)];
     await Promise.all([...[...new Set(shown)].filter(sym => !/-USD$|=F$|=X$|^\^/.test(sym)).map(async sym => {
       const ys = await yahooSummary(sym).catch(() => null);
       const t = ys && (ys.earnings || []).find(x => x * 1000 > Date.now() - 86400000);
       if (t) earn[sym] = new Date(t * 1000).toISOString().slice(0, 10);
-    }), ...[...new Set(shown)].map(async sym => { prob[sym] = await upProbs(sym).catch(() => null); })]);
+    }), ...[...new Set(shown)].map(async sym => { prob[sym] = await upProbs(sym).catch(() => null); }),
+      ...[...new Set(shown)].map(async sym => { ahead[sym] = await datesAhead(sym, assets.find(a => a.yahoo === sym)).catch(() => []); })]);
+    balance.forEach(r => noteAhead(r.a.yahoo, r.a.name, r.a.id, r.b, ahead[r.a.yahoo]));
+    [...clear, ...own.filter(Boolean)].forEach(r => noteAhead(r.w.yahoo, r.w.name, r.ownId, r.b, ahead[r.w.yahoo]));
     const wk = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10), td = new Date().toISOString().slice(0, 10);
     const soon = (await keyEvents().catch(() => [])).filter(e => e.impact === 'alto' && e.date >= td && e.date <= wk);
     if (current.name !== 'oportunidades') return;
@@ -1605,6 +1673,7 @@
           <div class="row"><b class="grow">${i + 1}. ${esc(x.r.w.name)}</b><span class="badge ${x.risk[1]}">riesgo ${x.risk[0]}</span></div>
           <div class="small" style="margin:2px 0 2px">Subida esperada en 1 año: <b class="${x.exp >= 0 ? 'up' : 'down'}" style="font-size:16px">${pctS(x.exp)}</b></div>
           <div class="small muted" style="margin-bottom:6px">Sale de: ${x.parts.map(esc).join(' · ')}</div>
+          ${(l => l ? `<div class="small warn" style="margin-bottom:6px">⏳ Vender antes del ${fdS(l.date)} si compras para poco tiempo: ${l.kind === 'res' ? 'presenta resultados' : esc(l.title)} (${inDays(l.date)}). Detalle en su tarjeta.</div>` : '')((ahead[x.r.w.yahoo] || []).find(e => e.kind !== 'div' && (x.r.b === 'buy' || x.r.b === 'acc')))}
           <div class="tc-prob"><div class="g" style="width:${P(x.pUp)}">${x.pUp >= 0.18 ? 'gana ' + P(x.pUp) : ''}</div><div class="r" style="width:${P(1 - x.pUp)}">${1 - x.pUp >= 0.18 ? 'pierde ' + P(1 - x.pUp) : ''}</div></div>
           <div class="tc-strip"><div class="zero" style="left:${X(0)}%"></div>
             <div class="band" style="left:${X(x.lo)}%;width:${(X(x.hi) - X(x.lo)).toFixed(1)}%"></div>
@@ -1639,13 +1708,13 @@
         ${balance.length ? balance.map(card).join('') : '<div class="muted small">Tu cartera está cerca del reparto propuesto: no hace falta equilibrar.</div>'}</div>
       <div class="card"><h2>📈 Señales claras de compra</h2><div class="small" style="margin-bottom:4px">👆 Toca cualquier activo para ver su gráfica.</div>
         <div class="small muted" style="margin-bottom:6px">Las de señal más favorable, estén o no en tu cartera y sin mirar su peso. Revisados tus activos y ${num(watchN, 0)} más: ${(window.WATCHLIST || []).length} en el móvil (ETFs, grandes de EE. UU., Euro Stoxx 50 e IBEX 35)${scan ? ` y ${scan.scanned} del S&P 500 y Nasdaq 100 cada noche (último: ${esc(scan.date)})` : ''}. Se ordenan buscando la mayor rentabilidad con el menor riesgo: a señal parecida, va antes el que menos oscila. Primero se filtran por precio y tendencia; los 20 mejores se contrastan a fondo (noticias, analistas, cuentas, sentimiento, mercado y avisos de OPA o fusión) y solo salen si lo confirman al menos 3 tipos de datos. ${dropped.length ? `Descartados por oferta de compra o precio fijado: ${esc(dropped.join(', '))}. ` : ''} Para los que no tienes no hay datos oficiales de directivos ni de grandes fondos (solo se descargan de la SEC para tus activos). Aun así, nada garantiza que suba: si compras algo nuevo, empieza con poco (un 2-3% de tu cartera).</div>
-        ${clear.length ? clear.map((r, i) => oppOut(Object.assign(r, { earn: earn[r.w.yahoo], pr: prob[r.w.yahoo] }), i)).join('') : '<div class="muted small">Hoy ninguno da una señal claramente favorable.</div>'}</div>
+        ${clear.length ? clear.map((r, i) => oppOut(Object.assign(r, { earn: earn[r.w.yahoo], pr: prob[r.w.yahoo], ahead: ahead[r.w.yahoo] }), i)).join('') : '<div class="muted small">Hoy ninguno da una señal claramente favorable.</div>'}</div>
       <div class="card"><h2>📉 Para vender o reducir</h2>
         <div class="small muted" style="margin-bottom:6px">Tus activos con señal de precaución o de reducir. Nadie sabe con seguridad si algo va a bajar: por eso ves la fuerza de la señal y cuánto ha acertado antes en ese mismo activo.</div>
         ${sells.length ? sells.map(sellCard).join('') : '<div class="muted small">Ninguno de tus activos tiene hoy señal de vender.</div>'}
         ${heavy.length ? `<div class="small" style="margin-top:8px"><b>Pesan de más</b> (señal normal, pero por encima del reparto): ${heavy.map(r => `${esc(r.a.name)} ${num(r.g.cw * 100, 1)}% (propuesto ${num(r.g.tw * 100, 1)}%)`).join(', ')}. Lo más sencillo es no comprar más de estos y equilibrar con tus aportaciones.</div>` : ''}</div>
       <div class="card" id="ownCard"><h2>⭐ Tu lista</h2><div class="small muted" style="margin-bottom:6px">Activos que quieres vigilar aunque no los tengas. Aquí salen siempre, con la señal que tengan.</div>
-        ${own.map((r, i) => r ? oppOut(Object.assign(r, { earn: earn[r.w.yahoo], pr: prob[r.w.yahoo] }), i, settings.watch[i].yahoo) : `<div class="reason small">${esc(settings.watch[i].name)}: sin datos ahora <button class="icon" data-wdel="${esc(settings.watch[i].yahoo)}">✕</button></div>`).join('') || '<div class="muted small">Aún no has añadido ninguno.</div>'}
+        ${own.map((r, i) => r ? oppOut(Object.assign(r, { earn: earn[r.w.yahoo], pr: prob[r.w.yahoo], ahead: ahead[r.w.yahoo] }), i, settings.watch[i].yahoo) : `<div class="reason small">${esc(settings.watch[i].name)}: sin datos ahora <button class="icon" data-wdel="${esc(settings.watch[i].yahoo)}">✕</button></div>`).join('') || '<div class="muted small">Aún no has añadido ninguno.</div>'}
         <input id="wq" placeholder="Añadir: busca por nombre o ticker (ej. Coca-Cola, KO)" style="margin-top:8px"><div id="wres"></div></div>
       <div class="card small muted">Fear & Greed: bolsa ${fg.stocks ? Math.round(fg.stocks.score) : '–'}, cripto ${fg.crypto ? Math.round(fg.crypto.score) : '–'}. Los precios en euros son al cambio de hoy; en Trade Republic el precio puede variar un poco según la bolsa. ${monthly ? `Las cantidades parten de tu aportación de ${eur(monthly)} al mes (Riesgo).` : 'Si pones tu aportación mensual en Riesgo > Reparto propuesto, las cantidades se ajustan a ella.'}</div>
       <div class="disclaimer">Lista orientativa generada automáticamente, no es asesoramiento financiero. Nadie sabe si un precio va a subir o bajar: la prueba histórica muestra que la app acierta la dirección poco más que el azar, y que lo que más ayuda es repartir bien y comprar de forma regular. Decide tú y no inviertas dinero que puedas necesitar.</div>`;
