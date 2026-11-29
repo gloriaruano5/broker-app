@@ -1193,11 +1193,11 @@
     const up = ev.filter(e => e.date >= today && e.date <= limit).sort((x, y) => x.date.localeCompare(y.date));
     const icon = { macro: '🏦', res: '📊', div: '💶' };
     let lastMonth = '';
-    const td0 = today, sigs = Object.entries(aheadV).map(([sym, v]) => Object.assign({ sym }, v, { list: (v.list || []).filter(e => e.date >= td0 && e.kind !== 'div') }))
+    const td0 = today, sigs = Object.entries(aheadV).map(([sym, v]) => Object.assign({ sym }, v, { list: (v.list || []).filter(e => e.date >= td0 && e.kind === 'res') }))
       .filter(v => v.list.length && Date.now() - v.at < 3 * 86400000).sort((x, y) => x.list[0].date.localeCompare(y.list[0].date));
     const sigHtml = sigs.length ? `<div class="card"><h2>⏳ Señal de compra con una fecha cerca</h2>
-      <div class="small muted" style="margin-bottom:6px">Activos con señal de compra que tienen antes un evento que puede mover mucho el precio. Si compras para poco tiempo, plantéate vender o poner un precio de salida (stop) antes de esa fecha. A largo plazo no hace falta vender. Toca uno para ver su ficha.</div>
-      ${sigs.map(v => `<div class="reason ag-sig" data-id="${esc(v.id || '')}" data-sym="${esc(v.sym)}" data-nm="${esc(v.name)}" style="cursor:pointer">${v.b === 'buy' ? '💰' : '🟢'} <b>${esc(v.name)}</b>: vender antes del <b>${fdS(v.list[0].date)}</b> si compras para poco tiempo (${v.list[0].kind === 'res' ? 'presenta resultados' : esc(v.list[0].title)}, ${inDays(v.list[0].date)}) ›</div>`).join('')}</div>` : '';
+      <div class="small muted" style="margin-bottom:6px">Activos con señal de compra que presentan resultados pronto: ese día el precio puede saltar un 5-15%. Para la Fed o el BCE no hace falta vender: mueven el precio, pero sin dirección fija. Si compras para poco tiempo, plantéate vender o poner un precio de salida (stop) antes de esa fecha. A largo plazo no hace falta vender. Toca uno para ver su ficha.</div>
+      ${sigs.map(v => `<div class="reason ag-sig" data-id="${esc(v.id || '')}" data-sym="${esc(v.sym)}" data-nm="${esc(v.name)}" style="cursor:pointer">${v.b === 'buy' ? '💰' : '🟢'} <b>${esc(v.name)}</b>: vender antes del <b>${fdS(v.list[0].date)}</b> si compras para poco tiempo (presenta resultados, ${inDays(v.list[0].date)}) ›</div>`).join('')}</div>` : '';
     const sigSym = new Set(sigs.map(v => v.sym));
     view.innerHTML = `${sigHtml}${notifCfg().on && notifCfg().ev ? '<div class="card small">🔔 Te avisaremos en el móvil el día antes de los resultados de tus empresas y de los eventos de impacto alto.</div>' : '<div class="card small muted">🔔 Puedes recibir un aviso el día antes de cada evento importante: actívalo en Ajustes &gt; Notificaciones.</div>'}<div class="card"><h2>⚠️ Eventos clave que pueden mover mucho el precio</h2>${keyHtml || '<div class="muted">Ninguno próximo.</div>'}
       <div class="small muted">Para invertir a largo plazo, lo normal es no vender por un evento concreto, sino evitar comprar justo antes y no tener demasiado peso en un solo activo. La lista se actualiza sin instalar versiones nuevas.</div></div>
@@ -1208,7 +1208,7 @@
         const head = month !== lastMonth ? `<h3 style="text-transform:capitalize">${month}</h3>` : '';
         lastMonth = month;
         const days = Math.round((dt - Date.now()) / 86400000);
-        return head + `<div class="reason">${icon[e.kind]} <b>${dt.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' })}</b> ${esc(e.label)}${e.est ? ' <span class="badge">estimada</span>' : ''}${e.a && sigSym.has(e.a.yahoo) && e.kind !== 'div' ? ' <span class="badge warn">⏳ señal de compra</span>' : ''} <span class="muted small">${days <= 0 ? 'hoy' : 'en ' + days + ' d'}</span></div>`;
+        return head + `<div class="reason">${icon[e.kind]} <b>${dt.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' })}</b> ${esc(e.label)}${e.est ? ' <span class="badge">estimada</span>' : ''}${e.a && sigSym.has(e.a.yahoo) && e.kind === 'res' ? ' <span class="badge warn">⏳ señal de compra</span>' : ''} <span class="muted small">${days <= 0 ? 'hoy' : 'en ' + days + ' d'}</span></div>`;
       }).join('') || '<div class="muted">Sin fechas.</div>'}</div>
       <div class="small muted">Las fechas de resultados y dividendos son de Yahoo Finance cuando están disponibles; si no, se estiman a partir de la última presentación. Las de la Fed y el BCE son oficiales. Antes de un resultado o una decisión de tipos el precio suele moverse más de lo normal.</div>`;
     view.querySelectorAll('.ag-sig').forEach(el => el.onclick = () => { if (el.dataset.id) { go('detalle', el.dataset.id); current.tab = 'analisis'; render(); } else openExternal({ name: el.dataset.nm, yahoo: el.dataset.sym }); });
@@ -1257,12 +1257,12 @@
       kev.filter(e => e.impact === 'alto' && e.date >= today && e.date <= lim).forEach(e => {
         const aff = held.filter(a => eventAffects(e, a)); if (!aff.length) return;
         out.push({ k: 'ev:' + e.date + ':' + e.title, date: e.date, id: aff.length === 1 ? aff[0].id : null, type: e.type || 'macro', title: e.title,
-          text: ((e.themes || []).includes('todos') ? 'Afecta a toda tu cartera. ' : 'Afecta a ' + aff.map(a => a.name).join(', ') + '. ') + 'Si pensabas comprar, esperar a conocer el resultado evita entrar justo antes de un salto.' });
+          text: ((e.themes || []).includes('todos') ? 'Afecta a toda tu cartera. ' : 'Afecta a ' + aff.map(a => a.name).join(', ') + '. ') + 'Puede haber un movimiento brusco, pero sin dirección fija: depende de si la decisión sorprende al mercado. No hace falta vender; si pensabas comprar, puedes esperar a conocerla.' });
       });
       // Activos que tienes con señal de compra y un evento cerca: el aviso del día antes dice que, si compraste para poco tiempo, es el momento de vender.
       held.forEach(a => {
         const v = aheadV[a.yahoo]; if (!v) return;
-        (v.list || []).filter(e => e.kind !== 'div' && e.date >= today && e.date <= lim).forEach(e => {
+        (v.list || []).filter(e => e.kind === 'res' && e.date >= today && e.date <= lim).forEach(e => {
           const tip = `${a.name} tiene señal de compra, pero ${e.kind === 'res' ? 'ese día presenta resultados y el precio puede saltar un 5-15%' : e.title + ' suele mover mucho el precio'}. Si compraste para una subida corta, plantéate vender o poner un precio de salida (stop) hoy. Si inviertes a largo plazo, no hace falta vender.`;
           const same = e.kind === 'res' && out.find(o => o.type === 'res' && o.id === a.id && o.date === e.date);
           if (same) { same.title = `${a.name} presenta resultados: vender antes si compraste para poco tiempo`; same.text = tip; same.type = 'vender'; }
@@ -1326,7 +1326,7 @@
   }
   /** Se guarda qué activos tienen señal de compra con una fecha cerca, para enlazar Oportunidades, la ficha y la Agenda. */
   function noteAhead(sym, name, id, b, list) {
-    if ((b === 'buy' || b === 'acc') && list && list.some(e => e.kind !== 'div')) aheadV[sym] = { name, id: id || null, b, list, at: Date.now() };
+    if ((b === 'buy' || b === 'acc') && list && list.some(e => e.kind === 'res')) aheadV[sym] = { name, id: id || null, b, list: list.filter(e => e.kind === 'res'), at: Date.now() };
     else delete aheadV[sym];
     save('aheadV', aheadV);
     clearTimeout(noteAhead.t); noteAhead.t = setTimeout(() => refreshEvents(), 3000); // que el aviso del móvil quede al día
@@ -1340,7 +1340,8 @@
     const rows = list.map(e => {
       const when = `${fdS(e.date)}${e.est ? ', aprox.' : ''}`;
       if (e.kind === 'div') return `<div style="margin-top:4px">💶 <b>Ex-dividendo el ${when}</b> (${inDays(e.date)})${e.y ? `, rentabilidad ${num(e.y * 100, 1)}%` : ''}. Ese día el precio baja lo que paga el dividendo: no es una pérdida, porque te lo ingresan (aunque tributa). Para cobrarlo hay que tener las acciones antes de esa fecha. Vender antes no te ahorra nada.</div>`;
-      const why = e.kind === 'res' ? 'presenta resultados, y ese día el precio puede saltar un 5-15% en cualquier sentido' : `${esc(e.title)}, que suele mover mucho los mercados`;
+      if (e.kind === 'macro') return `<div style="margin-top:4px">⚠️ <b>Posible movimiento brusco el ${when}</b> (${inDays(e.date)}): ${esc(e.title)}. No suele caer por sí solo: la dirección no es fija y depende de si la decisión sorprende al mercado (lo esperado mueve poco). A largo plazo no hace falta hacer nada.</div>`;
+      const why = 'presenta resultados, y ese día el precio puede saltar un 5-15% en cualquier sentido';
       return buy ? `<div style="margin-top:4px">⏳ <b>Vender antes del ${when} si compras para poco tiempo</b> (${inDays(e.date)}): ${why}. La señal de compra mira a meses vista. Si buscas una subida corta, plantéate vender o poner un precio de salida (stop) antes de esa fecha. Si aún no has comprado, puedes esperar a después o entrar con poco. Si inviertes a largo plazo, no hace falta vender.</div>`
         : `<div style="margin-top:4px">📅 <b>${when}</b> (${inDays(e.date)}): ${why}. Evita comprar justo antes.</div>`;
     }).join('');
@@ -1673,7 +1674,7 @@
           <div class="row"><b class="grow">${i + 1}. ${esc(x.r.w.name)}</b><span class="badge ${x.risk[1]}">riesgo ${x.risk[0]}</span></div>
           <div class="small" style="margin:2px 0 2px">Subida esperada en 1 año: <b class="${x.exp >= 0 ? 'up' : 'down'}" style="font-size:16px">${pctS(x.exp)}</b></div>
           <div class="small muted" style="margin-bottom:6px">Sale de: ${x.parts.map(esc).join(' · ')}</div>
-          ${(l => l ? `<div class="small warn" style="margin-bottom:6px">⏳ Vender antes del ${fdS(l.date)} si compras para poco tiempo: ${l.kind === 'res' ? 'presenta resultados' : esc(l.title)} (${inDays(l.date)}). Detalle en su tarjeta.</div>` : '')((ahead[x.r.w.yahoo] || []).find(e => e.kind !== 'div' && (x.r.b === 'buy' || x.r.b === 'acc')))}
+          ${(l => l ? `<div class="small warn" style="margin-bottom:6px">⏳ Vender antes del ${fdS(l.date)} si compras para poco tiempo: presenta resultados (${inDays(l.date)}). Detalle en su tarjeta.</div>` : '')((ahead[x.r.w.yahoo] || []).find(e => e.kind === 'res' && (x.r.b === 'buy' || x.r.b === 'acc')))}
           <div class="tc-prob"><div class="g" style="width:${P(x.pUp)}">${x.pUp >= 0.18 ? 'gana ' + P(x.pUp) : ''}</div><div class="r" style="width:${P(1 - x.pUp)}">${1 - x.pUp >= 0.18 ? 'pierde ' + P(1 - x.pUp) : ''}</div></div>
           <div class="tc-strip"><div class="zero" style="left:${X(0)}%"></div>
             <div class="band" style="left:${X(x.lo)}%;width:${(X(x.hi) - X(x.lo)).toFixed(1)}%"></div>
