@@ -1611,6 +1611,7 @@
             <div class="mid" style="left:${X(x.exp)}%"></div>
             ${x.an != null ? `<div class="tgt" style="left:${X(x.an)}%">▲</div>` : ''}</div>
           <div class="row small" style="justify-content:space-between"><span class="down">año malo ${pctS(x.lo)}</span><span class="up">año bueno ${pctS(x.hi)}</span></div>
+          <div class="tc-cap">La barra clara va del año malo al año bueno: 8 de cada 10 veces acabaría dentro. <i class="lg-mid"></i> subida esperada · <i class="lg-zero"></i> 0 % (ni gana ni pierde)${x.an != null ? ' · <span class="tgt-ic">▲</span> objetivo de los analistas' : ''}</div>
           <div class="small muted tc-kv">
             <span>📈 Probabilidad de ganar dinero: <b>${P(x.pUp)}</b> · de perder: <b>${P(1 - x.pUp)}</b></span>
             <span>⚠️ Caer ${pctS(x.lo)} o más: <b>1 de cada 10</b> veces</span>
