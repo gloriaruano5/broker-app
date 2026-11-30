@@ -138,7 +138,9 @@
     m.hi52 = hi; m.lo52 = lo; m.fromHi = last / hi - 1;
 
     const cats = new Set();
-    const add = (pts, text, kind) => { score += pts; reasons.push({ pts, text, kind: kind || (pts > 0 ? 'g' : pts < 0 ? 'r' : 'y') }); };
+    // Cada motivo recuerda a qué tipo de dato pertenece (el último añadido), para poder separar valoración y analistas en la previsión.
+    let lastCat = null; const addCat = cats.add.bind(cats); cats.add = c => { lastCat = c; return addCat(c); };
+    const add = (pts, text, kind) => { score += pts; reasons.push({ pts, text, kind: kind || (pts > 0 ? 'g' : pts < 0 ? 'r' : 'y'), cat: lastCat }); };
 
     if (m.sma200) {
       cats.add('tendencia');

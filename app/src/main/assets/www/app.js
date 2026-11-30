@@ -772,6 +772,16 @@
     if (verdict && verdict.weak && ev.confidence.level !== 'Baja') { ev.confidence.level = ev.confidence.level === 'Alta' ? 'Media' : 'Baja'; ev.confidence.text += ' Se baja un nivel porque en la prueba histórica esta señal no funcionó bien en este activo.'; }
     const sc = ev.scenario;
     const ahead = await datesAhead(a.yahoo, assets.includes(a) ? a : null).catch(() => []);
+    // Previsión a 1 año, la misma que en Oportunidades, y cuánto ha acertado antes en este activo.
+    const fcHtml = await (async () => {
+      const c = d.c.slice(-61), lr = []; for (let i = 1; i < c.length; i++) if (c[i] > 0 && c[i - 1] > 0) lr.push(Math.log(c[i] / c[i - 1]));
+      if (lr.length < 20) return '';
+      const mu = lr.reduce((x, y) => x + y, 0) / lr.length, sdD = Math.sqrt(lr.reduce((x, y) => x + (y - mu) ** 2, 0) / (lr.length - 1));
+      const pxN = d.meta.price || d.c[d.c.length - 1];
+      const f = forecast({ sym: a.yahoo, tag: a.type, vol: sdD * Math.sqrt(252), pxN, ev, extra, pr: await upProbs(a.yahoo).catch(() => null) });
+      fcRecord(a.yahoo, a.name, pxN, f);
+      return forecastCardHtml(f, await fcCheck(a.yahoo).catch(() => null));
+    })().catch(() => '');
     noteAhead(a.yahoo, a.name, assets.includes(a) ? a.id : null, A.bucketOf(ev.score), ahead);
     const ccy = d.meta.currency || '';
     const today = new Date().toISOString().slice(0, 10);
@@ -797,6 +807,7 @@
         <div class="small" style="margin-top:10px">Confianza: <b>${'●'.repeat(dots)}${'○'.repeat(3 - dots)} ${ev.confidence.level.toLowerCase()}</b> · ${esc(ev.confidence.text)}</div>
         ${ev.whyList && ev.whyList.length ? `<div class="small" style="margin-top:6px"><b>Lo que más pesa:</b>${ev.whyList.map(x => `<div class="${x.pro ? 'up' : 'down'}" style="margin-top:3px">${x.pro ? '✓ A favor' : '✗ En contra'}: <span style="color:var(--text)">${esc(x.text)}</span></div>`).join('')}</div>` : ''}
         ${beforeHtml(ahead, A.bucketOf(ev.score))}</div>
+      ${fcHtml}
       ${bt ? (() => { const st = bt.strategy, yr = new Date(st.from * 1000).getFullYear();
         const cov = bt.calib && bt.calib[13] ? bt.calib[13].coverage : null;
         return `<div class="card"><h2>¿Ha funcionado antes?</h2>
@@ -1468,6 +1479,129 @@
       return { m1: f(1), m3: f(3), y1: f(12), yrs: Math.round(c.length / 12), y1med: r12.length >= 12 ? r12[Math.floor(r12.length / 2)] : null, r12: r12.length >= 12 ? r12.map(x => Math.round(x * 1000) / 1000) : null };
     });
   }
+  // ---------- Previsión a 1 año ----------
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const Phi = z => { const t = 1 / (1 + 0.2316419 * Math.abs(z)), d = 0.3989423 * Math.exp(-z * z / 2), p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return z > 0 ? 1 - p : p; };
+  /**
+   * Subida esperada a 1 año con lo que se sabe hoy. Se suman:
+   *  · largo plazo: lo que suele dar este tipo de activo, con un poco de su propio historial;
+   *  · analistas: su precio objetivo, rebajado porque suelen ser optimistas (pesa más cuantos más analistas haya);
+   *  · valoración: si el PER está por encima o por debajo de su propia media de años anteriores;
+   *  · previsiones de beneficio: si los analistas las están subiendo o bajando (últimas 4 semanas);
+   *  · el resto de la señal de la app: tendencia, noticias, sentimiento, directivos, grandes fondos, geopolítica y mercado.
+   * Además dice lo segura que es: si esas fuentes apuntan al mismo lado o se contradicen.
+   */
+  function forecast(o) {
+    const { sym, ev, extra, pr } = o;
+    const vol = clamp(o.vol || 0.3, 0.08, 1.5);
+    const ys = extra && extra.summary, val = extra && extra.valuation, ld = extra && extra.leading;
+    const an = ys && ys.targetPrice && o.pxN ? ys.targetPrice / o.pxN - 1 : null, nAn = ys && ys.analysts || null;
+    const tA = ((assets.find(a => a.yahoo === sym) || {}).type || '') + ' ' + (o.tag || '');
+    const kindA = /-USD$/.test(sym) || /Cripto/i.test(tA) ? 'cripto' : /=F$/.test(sym) || /Materia/i.test(tA) ? 'materia' : /ETF|Índice|Fondo/i.test(tA) ? 'etf' : 'accion';
+    const base = { cripto: 0.05, materia: 0.04, etf: 0.07, accion: 0.07 }[kindA];
+    const hist = pr && pr.y1med != null ? clamp(pr.y1med, -0.15, 0.25) : null;
+    const longRun = hist != null ? 0.75 * base + 0.25 * hist : base;
+    const wA = an == null ? 0 : nAn >= 5 ? 0.6 : nAn >= 2 ? 0.45 : 0.35;
+    const anPart = an != null ? 0.6 * clamp(an, -0.5, 0.6) : 0;
+    const core = wA * anPart + (1 - wA) * longRun;
+    // Valoración frente a su propia historia: un PER un 50% por encima de su media resta unos 5 puntos (y al revés).
+    let vAdj = null, vText = null;
+    if (val && val.eps != null && val.eps <= 0) { vAdj = -0.01; vText = 'pierde dinero (sin PER)'; }
+    else if (val && val.pe > 0 && val.medianPe > 0) { const ratio = val.pe / val.medianPe; vAdj = clamp(-0.05 * Math.log(ratio) / Math.log(1.5), -0.05, 0.05);
+      vText = `PER ${num(val.pe, 0)} frente a ${num(val.medianPe, 0)} de media: ${ratio > 1.1 ? 'cara' : ratio < 0.9 ? 'barata' : 'en su precio habitual'}`; }
+    else if (val && val.pe > 0 && val.fpe > 0) { const g = val.pe / val.fpe - 1; vAdj = clamp(0.03 * g, -0.02, 0.02); vText = `PER ${num(val.pe, 0)} hoy y ${num(val.fpe, 0)} con los beneficios previstos (sin historia para comparar)`; }
+    // Tendencia de las previsiones de beneficio de los analistas.
+    let rAdj = null, rText = null;
+    if (ld && ld.revUp != null && (ld.revUp + (ld.revDown || 0)) >= 2) { const up = ld.revUp, dn = ld.revDown || 0; rAdj = 0.03 * (up - dn) / (up + dn); rText = `${up} suben y ${dn} bajan sus previsiones de beneficio`; }
+    // El resto de la señal, sin valoración ni analistas (ya cuentan arriba) para no contarlos dos veces.
+    const reasons = ev && ev.reasons || [];
+    const sc = ev ? ev.score - reasons.filter(x => x.cat === 'valoracion' || x.cat === 'analistas').reduce((a, x) => a + x.pts, 0) : (o.score || 0);
+    const sAdj = 0.05 * clamp(sc / 4, -1, 1);
+    const exp = core + (vAdj || 0) + (rAdj || 0) + sAdj;
+    const m = Math.log(1 + exp), lo = Math.exp(m - 1.2816 * vol) - 1, hi = Math.exp(m + 1.2816 * vol) - 1;
+    const pUp = Phi(m / vol), pAn = an != null ? 1 - Phi((Math.log(1 + an) - m) / vol) : null;
+    // Seguridad: cuántas fuentes apuntan al mismo lado (frente a lo normal a largo plazo), cuántos analistas hay y cuánto oscila.
+    const votes = [an != null ? anPart - longRun : null, vAdj, rAdj, Math.abs(sAdj) > 0.004 ? sAdj : null, hist != null ? hist - base : null].filter(x => x != null && Math.abs(x) > 0.004);
+    const pos = votes.filter(x => x > 0).length, neg = votes.length - pos, agree = votes.length ? Math.max(pos, neg) / votes.length : 0;
+    let pts = 0;
+    if (votes.length >= 3) pts++; if (agree >= 0.75 && votes.length >= 2) pts++; if (nAn >= 5) pts++; if (vol < 0.35) pts++;
+    if (votes.length >= 2 && agree < 0.6) pts--;
+    const level = pts >= 3 ? 'alta' : pts >= 2 ? 'media' : 'baja';
+    const why = [votes.length ? `${Math.max(pos, neg)} de ${votes.length} fuentes ${pos >= neg ? 'a favor' : 'en contra'}` : 'pocas fuentes',
+      nAn ? `${nAn} analistas` : 'sin analistas', vol < 0.25 ? 'oscila poco' : vol < 0.45 ? 'oscila bastante' : 'oscila mucho'].join(' · ');
+    const kindName = { cripto: 'la cripto', materia: 'las materias primas', etf: 'fondos así', accion: 'la bolsa' }[kindA];
+    const sgn = x => `${x >= 0 ? '+' : ''}${num(x * 100, 1)}`;
+    const parts = [
+      `largo plazo ${pctS(longRun)} (media de ${kindName}${hist != null ? ' y su historial' : ''})`,
+      an != null ? `analistas ${pctS(an)}${nAn ? ` (${nAn})` : ''}, rebajado y con peso ${Math.round(wA * 100)}%` : 'sin objetivo de analistas',
+      vText ? `valoración ${sgn(vAdj)} puntos: ${vText}` : 'sin datos de valoración',
+      rText ? `previsiones de beneficio ${sgn(rAdj)} puntos: ${rText}` : null,
+      `resto de la señal ${sgn(sAdj)} puntos`].filter(Boolean);
+    return { exp, lo, hi, pUp, an, nAn, pAn, vol, parts, safety: { level, why, votes: votes.length, agree }, hmed: pr && pr.y1med, yrs: pr && pr.yrs };
+  }
+
+  /** Registro de previsiones para comprobar después cuánto acierta (se guarda en el móvil, una por activo y semana). */
+  function fcRecord(sym, name, pxN, f) {
+    if (!(pxN > 0) || !f) return;
+    const log = load('fcLog', []), today = new Date().toISOString().slice(0, 10);
+    const last = log.filter(x => x.s === sym).pop();
+    if (last && (Date.parse(today) - Date.parse(last.d)) / 86400000 < 7) return;
+    log.push({ s: sym, n: name, d: today, p: +pxN.toPrecision(6), e: Math.round(f.exp * 1000) / 1000, v: Math.round(f.vol * 1000) / 1000, sf: f.safety.level });
+    save('fcLog', log.slice(-3000));
+  }
+  /** Compara las previsiones guardadas con el precio real 1, 3, 6 y 12 meses después. */
+  async function fcCheck(onlySym) {
+    const log = load('fcLog', []).filter(x => !onlySym || x.s === onlySym);
+    const H = [[1, 30], [3, 91], [6, 182], [12, 365]];
+    const now = Date.now(), old = log.filter(x => now - Date.parse(x.d) >= 30 * 86400000);
+    const first = log.length ? log.reduce((a, x) => x.d < a ? x.d : a, log[0].d) : null;
+    const res = { total: log.length, first, by: {} };
+    if (!old.length) return res;
+    const syms = [...new Set(old.map(x => x.s))].slice(0, 40);
+    const series = {};
+    await Promise.all(syms.map(async s => { series[s] = await yahoo(s, '2y', '1d').catch(() => null); }));
+    for (const [mo, days] of H) {
+      const rows = [];
+      old.forEach(x => {
+        const t0 = Date.parse(x.d) / 1000, t1 = t0 + days * 86400, d = series[x.s];
+        if (!d || t1 * 1000 > now) return;
+        let px = null; for (let i = 0; i < d.t.length; i++) { if (d.t[i] <= t1) px = d.c[i]; else break; }
+        if (!(px > 0)) return;
+        const act = px / x.p - 1, f = mo / 12, m = Math.log(1 + x.e) * f, sd = x.v * Math.sqrt(f);
+        const lo = Math.exp(m - 1.2816 * sd) - 1, hi = Math.exp(m + 1.2816 * sd) - 1;
+        rows.push({ act, exp: Math.exp(m) - 1, inBand: act >= lo && act <= hi, dirOk: (act > 0) === (x.e > 0), e: x.e, sf: x.sf });
+      });
+      if (!rows.length) continue;
+      const avg = k => rows.reduce((a, r) => a + r[k], 0) / rows.length;
+      const srt = rows.slice().sort((a, b) => b.e - a.e), h = Math.floor(srt.length / 2);
+      const top = h >= 3 ? srt.slice(0, h).reduce((a, r) => a + r.act, 0) / h : null, bot = h >= 3 ? srt.slice(-h).reduce((a, r) => a + r.act, 0) / h : null;
+      res.by[mo] = { n: rows.length, inBand: avg('inBand'), dirOk: avg('dirOk'), act: avg('act'), exp: avg('exp'), top, bot };
+    }
+    return res;
+  }
+  function fcCheckHtml(r, one) {
+    if (!r || !r.total) return `<div class="small muted">Aún no hay previsiones guardadas. Desde hoy se guarda una por activo cada semana para comprobar después cuánto acierta.</div>`;
+    const ks = Object.keys(r.by);
+    if (!ks.length) { const dt = new Date(Date.parse(r.first) + 30 * 86400000).toLocaleDateString('es-ES', { day: 'numeric', month: 'long' });
+      return `<div class="small muted">${r.total} ${r.total === 1 ? 'previsión guardada' : 'previsiones guardadas'} desde el ${new Date(r.first + 'T12:00').toLocaleDateString('es-ES', { day: 'numeric', month: 'long' })}. La primera comprobación será hacia el ${dt} (al mes), y la de verdad a 1 año. Hasta entonces, tómala con prudencia.</div>`; }
+    const P = v => Math.round(v * 100) + '%';
+    return `<div class="small">${ks.map(k => { const b = r.by[k];
+      return `<div style="margin-top:4px"><b>A ${k} ${k === '1' ? 'mes' : 'meses'}</b> (${b.n} ${b.n === 1 ? 'previsión' : 'previsiones'}): acabó dentro del rango previsto el <b class="${b.inBand >= 0.7 ? 'up' : b.inBand >= 0.5 ? 'warn' : 'down'}">${P(b.inBand)}</b> de las veces (objetivo 80%) · acertó si subía o bajaba el <b>${P(b.dirOk)}</b> · de media se esperaba ${pctS(b.exp)} y fue ${pctS(b.act)}${b.top != null && !one ? ` · las que más prometían dieron ${pctS(b.top)} y las que menos ${pctS(b.bot)} ${b.top > b.bot ? '(ordena bien)' : '(aún no ordena bien)'}` : ''}.</div>`; }).join('')}
+      <div class="muted" style="margin-top:4px">Previsiones de semanas seguidas del mismo activo se parecen entre sí, así que con pocos meses de registro la cifra todavía puede cambiar mucho.</div></div>`;
+  }
+  /** Bloque de la previsión para la ficha del activo. */
+  function forecastCardHtml(f, chk) {
+    const P = v => Math.round(v * 100) + '%';
+    return `<div class="card"><h2>🔮 Previsión a 1 año</h2>
+      <div>Subida esperada: <b class="${f.exp >= 0 ? 'up' : 'down'}" style="font-size:18px">${pctS(f.exp)}</b> <span class="badge ${f.safety.level === 'alta' ? 'up' : f.safety.level === 'media' ? 'warn' : 'down'}">seguridad ${f.safety.level}</span></div>
+      <div class="small muted" style="margin:2px 0 6px">${esc(f.safety.why)}</div>
+      <div class="tc-prob"><div class="g" style="width:${P(f.pUp)}">${f.pUp >= 0.18 ? 'gana ' + P(f.pUp) : ''}</div><div class="r" style="width:${P(1 - f.pUp)}">${1 - f.pUp >= 0.18 ? 'pierde ' + P(1 - f.pUp) : ''}</div></div>
+      <div class="row small" style="justify-content:space-between;margin-top:4px"><span class="down">año malo ${pctS(f.lo)}</span><span class="up">año bueno ${pctS(f.hi)}</span></div>
+      <div class="small muted" style="margin-top:2px">8 de cada 10 veces acabaría entre el año malo y el año bueno.${f.an != null ? ` Llegar al objetivo de los analistas (${pctS(f.an)}): ${P(f.pAn)}.` : ''}</div>
+      <div class="small" style="margin-top:6px"><b>De dónde sale:</b><ul class="small" style="margin:2px 0 0 16px;padding:0">${f.parts.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
+      <div class="small" style="margin-top:6px"><b>📏 ¿Cuánto ha acertado en este activo?</b>${fcCheckHtml(chk, true)}</div>
+      <div class="small muted" style="margin-top:4px">Estimación orientativa, no una garantía.</div></div>`;
+  }
   function targetBlock(pxEur, limit, bt, b, pr) {
     const sd = limit > 0 && pxEur > 0 ? -Math.log(limit / pxEur) / (0.7 * Math.sqrt(5)) : 0;
     if (!(sd > 0)) return '';
@@ -1639,33 +1773,15 @@
       //  · y, con poco peso, su propio historial.
       // El rango y la probabilidad de ganar salen de cuánto oscila el activo.
       const seenC = new Set(clear.map(r => r.w.yahoo));
-      const cl = (v, a, b) => Math.max(a, Math.min(b, v));
-      const Phi = z => { const t = 1 / (1 + 0.2316419 * Math.abs(z)), d = 0.3989423 * Math.exp(-z * z / 2), p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return z > 0 ? 1 - p : p; };
       const items = [...clear, ...balance.filter(r => !seenC.has(r.a.yahoo)).map(asSig)].map(r => {
-        const sym = r.w.yahoo, pr = prob[sym];
-        const vol = cl((r.sdD || 0.02) * Math.sqrt(252), 0.08, 1.5);
-        const ys = r.extra && r.extra.summary, pxN = r.fx ? r.pxEur / r.fx : null;
-        const an = ys && ys.targetPrice && pxN ? ys.targetPrice / pxN - 1 : null, nAn = ys && ys.analysts || null;
-        const tA = ((assets.find(a => a.yahoo === sym) || {}).type || '') + ' ' + (r.w.tag || '');
-        const kindA = /-USD$/.test(sym) || /Cripto/i.test(tA) ? 'cripto' : /=F$/.test(sym) || /Materia/i.test(tA) ? 'materia' : /ETF|Índice|Fondo/i.test(tA) ? 'etf' : 'accion';
-        const base = { cripto: 0.05, materia: 0.04, etf: 0.07, accion: 0.07 }[kindA];
-        const hist = pr && pr.y1med != null ? cl(pr.y1med, -0.15, 0.25) : null;
-        const longRun = hist != null ? 0.75 * base + 0.25 * hist : base;
-        const wA = an == null ? 0 : nAn >= 5 ? 0.6 : nAn >= 2 ? 0.45 : 0.35;
-        const anPart = an != null ? 0.6 * cl(an, -0.5, 0.6) : 0;
-        const score = r.ev ? r.ev.score : r.score || 0, tilt = 0.06 * cl(score / 4, -1, 1);
-        const exp = wA * anPart + (1 - wA) * longRun + tilt;
-        const m = Math.log(1 + exp), lo = Math.exp(m - 1.2816 * vol) - 1, hi = Math.exp(m + 1.2816 * vol) - 1;
-        const pUp = Phi(m / vol), pAn = an != null ? 1 - Phi((Math.log(1 + an) - m) / vol) : null;
+        const sym = r.w.yahoo, pxN = r.fx ? r.pxEur / r.fx : null;
+        const f = forecast({ sym, tag: r.w.tag, vol: (r.sdD || 0.02) * Math.sqrt(252), pxN, ev: r.ev, extra: r.extra, pr: prob[sym], score: r.score });
+        fcRecord(sym, r.w.name, pxN, f);
         const sig = r.ev && r.ev.confidence ? r.ev.confidence.level : null, nSrc = r.ev && r.ev.cats ? r.ev.cats.length : null;
         // Orden: la subida esperada, restando un poco por lo que se puede perder en un año malo (ajustado al riesgo).
-        const bal = exp + 0.25 * lo;
-        const risk = lo > -0.2 ? ['bajo', 'up'] : lo > -0.35 ? ['medio', 'warn'] : ['alto', 'down'];
-        const parts = [
-          an != null ? `analistas ${pctS(an)}${nAn ? ` (${nAn})` : ''}` : 'sin analistas',
-          `largo plazo ${pctS(longRun)} (media de ${{ cripto: 'la cripto', materia: 'las materias primas', etf: 'fondos así', accion: 'la bolsa' }[kindA]}${hist != null ? ' y su historial' : ''})`,
-          `señal de la app ${tilt >= 0 ? '+' : ''}${num(tilt * 100, 1)} puntos`];
-        return { r, an, nAn, pAn, pUp, exp, lo, hi, bal, sig, nSrc, risk, parts, hmed: pr && pr.y1med, yrs: pr && pr.yrs };
+        const bal = f.exp + 0.25 * f.lo;
+        const risk = f.lo > -0.2 ? ['bajo', 'up'] : f.lo > -0.35 ? ['medio', 'warn'] : ['alto', 'down'];
+        return Object.assign({ r, bal, sig, nSrc, risk }, f);
       }).filter(Boolean).sort((x, y) => y.bal - x.bal).slice(0, 8);
       if (!items.length) return '';
       const lo = Math.min(-0.1, ...items.map(x => x.lo)), hi = Math.max(0.1, ...items.map(x => Math.max(x.hi, x.an || 0)));
@@ -1676,7 +1792,8 @@
         <div class="tc-legend small"><span><i class="lg-band"></i> 8 de cada 10 casos</span><span><i class="lg-mid"></i> subida esperada</span><span>▲ objetivo analistas</span><span><i class="lg-zero"></i> 0 %</span></div>
         ${items.map((x, i) => `<div class="tc-row" data-open="${esc(x.r.ownId || '')}" data-sym="${esc(x.r.w.yahoo)}" data-nm="${esc(x.r.w.name)}">
           <div class="row"><b class="grow">${i + 1}. ${esc(x.r.w.name)}</b><span class="badge ${x.risk[1]}">riesgo ${x.risk[0]}</span></div>
-          <div class="small" style="margin:2px 0 2px">Subida esperada en 1 año: <b class="${x.exp >= 0 ? 'up' : 'down'}" style="font-size:16px">${pctS(x.exp)}</b></div>
+          <div class="small" style="margin:2px 0 2px">Subida esperada en 1 año: <b class="${x.exp >= 0 ? 'up' : 'down'}" style="font-size:16px">${pctS(x.exp)}</b> <span class="badge ${x.safety.level === 'alta' ? 'up' : x.safety.level === 'media' ? 'warn' : 'down'}">seguridad ${x.safety.level}</span></div>
+          <div class="small muted">${esc(x.safety.why)}</div>
           <div class="small muted" style="margin-bottom:6px">Sale de: ${x.parts.map(esc).join(' · ')}</div>
           ${(l => l ? `<div class="small warn" style="margin-bottom:6px">⏳ Vender antes del ${fdS(l.date)} si compras para poco tiempo: presenta resultados (${inDays(l.date)}). Detalle en su tarjeta.</div>` : '')((ahead[x.r.w.yahoo] || []).find(e => e.kind === 'res' && (x.r.b === 'buy' || x.r.b === 'acc')))}
           <div class="tc-prob"><div class="g" style="width:${P(x.pUp)}">${x.pUp >= 0.18 ? 'gana ' + P(x.pUp) : ''}</div><div class="r" style="width:${P(1 - x.pUp)}">${1 - x.pUp >= 0.18 ? 'pierde ' + P(1 - x.pUp) : ''}</div></div>
@@ -1695,6 +1812,8 @@
           </div></div>`).join('')}
         <div class="small muted" style="margin-top:6px">Es una estimación orientativa, no una garantía. Los objetivos de los analistas se rebajan porque suelen ser optimistas, y lo que pasó antes cuenta poco porque no se repite necesariamente.</div></div>`;
     })();
+    const fcc = await fcCheck().catch(() => null);
+    if (current.name !== 'oportunidades') return;
     const sellCard = r => {
       const pl = r.sn.plEur;
       return `<div class="opp" data-open="${esc(r.a.id)}"><div class="row"><b class="grow" style="font-size:16px">${esc(r.a.name)}</b><span class="dot ${r.ev.kind}"></span></div>
@@ -1707,6 +1826,7 @@
     };
     view.innerHTML = `${soon.length ? `<div class="card signal y"><b>⚠️ Esta semana: ${soon.map(e => `${esc(e.title)} (${new Date(e.date + 'T12:00:00').toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric' })})`).join(' · ')}</b><div class="small" style="margin-top:4px">Si vas a comprar, plantéate esperar a conocer el resultado: evita entrar justo antes de un salto. Más detalle en la Agenda.</div></div>` : ''}
       ${topChart}
+      ${topChart ? `<div class="card"><h2>📏 ¿Cuánto acierta la previsión?</h2>${fcCheckHtml(fcc)}</div>` : ''}
       <div class="card small muted">🔔 Con «Avísame…» te llega una notificación cuando el precio llegue a la entrada recomendada o si cae fuerte. Los gestionas en Ajustes &gt; Notificaciones.</div>
       <div class="card"><h2>⚖️ Para equilibrar tu cartera</h2><div class="small" style="margin-bottom:4px">👆 Toca cualquier activo para ver su gráfica.</div>
         <div class="small muted" style="margin-bottom:6px">Activos tuyos que se han quedado por debajo del reparto propuesto. Completar el reparto con dinero nuevo es lo que mejor ha funcionado en la prueba histórica, aunque la señal no sea de compra clara. El precio de entrada es una bajada normal de una semana: se alcanza más o menos la mitad de las veces.</div>
