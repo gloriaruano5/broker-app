@@ -172,3 +172,8 @@ label { font-size: 13px; color: var(--muted); }
 .split-row.head{color:var(--muted);font-size:11px}
 .split-row small{display:block;font-size:11px}
 .split-row:last-child{border-top:1px solid var(--line);margin-top:2px;padding-top:4px}
+
+.ord-bar{height:6px;border-radius:3px;background:var(--card2);margin-top:4px;overflow:hidden}
+.ord-bar div{height:100%;background:var(--accent);border-radius:3px}
+.ord-bar div.near{background:var(--warn)}
+.ord-bar div.hit{background:var(--up)}

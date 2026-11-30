@@ -170,10 +170,15 @@ public class AlertJob extends JobService {
                 String asset = x.isNull("id") ? null : x.optString("id", null);
                 if (asset != null && asset.isEmpty()) asset = null;
                 if (hit && paSt.optDouble(k, 0) != v) {
-                    String t = what.equals("entrada") ? name + " ha llegado a tu precio de entrada (≈" + fmt(eur) + " €)"
+                    String t = what.equals("ordcerca") ? name + ": tu orden está cerca (límite " + fmt(eur) + " €)"
+                            : what.equals("orden") ? name + ": ha llegado al límite de tu orden (" + fmt(eur) + " €)"
+                            : what.equals("entrada") ? name + " ha llegado a tu precio de entrada (≈" + fmt(eur) + " €)"
                             : what.equals("stop") ? name + " ha caído fuerte (≈" + fmt(eur) + " €)"
                             : name + (below ? " ha bajado a " : " ha subido a ") + "≈" + fmt(eur) + " €";
-                    String tx = "Precio ahora " + fmt(px) + " " + ccy + ". " + (what.equals("stop")
+                    String tx = "Precio ahora " + fmt(px) + " " + ccy + ". " + (what.equals("ordcerca")
+                            ? "Le falta menos de un 3% para ejecutarse. Si ya no la quieres o quieres cambiar el precio, hazlo ahora en Trade Republic."
+                            : what.equals("orden") ? "Lo más probable es que se haya ejecutado: míralo en Trade Republic y, si es así, bórrala en la app."
+                            : what.equals("stop")
                             ? "Es una bajada fuera de lo normal en un mes. Mira las noticias y el análisis antes de decidir; no vendas por impulso."
                             : "Mira el análisis en la app antes de comprar: la señal puede haber cambiado.");
                     out.add(new Alert(1, "pa:" + k, t, tx, asset));

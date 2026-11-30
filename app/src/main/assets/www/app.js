@@ -469,6 +469,74 @@
       <div class="muted">Con el mismo dinero en las mismas fechas, en el índice tendrías ${eur(b.idxVal)}; tienes ${eur(b.val)} (<span class="${cls(diff)}">${diff >= 0 ? '+' : ''}${eur(diff)}</span>). No cuenta el dinero que metes, solo cómo rinde.</div></div>`;
   }
 
+  // ---------- Órdenes limitadas abiertas en Trade Republic ----------
+  // Se guardan solo en el móvil. Precios en euros, como los muestra Trade Republic.
+  const orders = () => settings.orders || (settings.orders = []);
+  const ORD_NEAR = 0.03; // aviso cuando falta menos de un 3% para el límite
+  async function orderPrice(o) {
+    const d = await yahoo(o.sym, '1mo', '1d'); const fx = await fxToEur(d.meta.currency);
+    const px = d.meta.price || d.c[d.c.length - 1]; return { eur: px * fx, fx };
+  }
+  /** Lo que falta para llegar al límite: en una compra, cuánto tiene que bajar; en una venta, cuánto tiene que subir. */
+  const ordGap = (o, pxEur) => o.side === 'venta' ? o.lim / pxEur - 1 : 1 - o.lim / pxEur;
+  function ordersCardHtml(px) {
+    const L = orders(), opts = assets.map(a => `<option value="${esc(a.yahoo)}" data-nm="${esc(a.name)}">${esc(a.name)}</option>`).join('');
+    const rows = L.map((o, i) => {
+      const p = px[o.id], g = p ? ordGap(o, p.eur) : null, hit = g != null && g <= 0, near = g != null && g > 0 && g <= ORD_NEAR;
+      const bar = g == null ? '' : `<div class="ord-bar"><div style="width:${Math.max(3, Math.min(100, (1 - Math.min(g, 0.3) / 0.3) * 100)).toFixed(0)}%" class="${hit ? 'hit' : near ? 'near' : ''}"></div></div>`;
+      return `<div class="reason small" style="margin-bottom:6px"><div class="row"><b class="grow">${o.side === 'venta' ? '🔴 Venta' : '🟢 Compra'} · ${esc(o.name)}</b>${near ? '<span class="badge warn">cerca</span>' : hit ? '<span class="badge up">llegó</span>' : ''}<button class="icon" data-oed="${i}">✎</button><button class="icon" data-odel="${i}">✕</button></div>
+        <div>Límite <b>${num(o.lim, 2)} €</b>${o.eur ? ` · ${eur(o.eur)}` : ''}${p ? ` · ahora ${num(p.eur, 2)} €` : ''}${o.check ? ' · <span class="warn">revisa el límite exacto</span>' : ''}</div>
+        ${g == null ? '<div class="muted">Sin precio ahora.</div>' : hit ? `<div class="up">Ya ha llegado al límite: probablemente se ha ejecutado. Míralo en Trade Republic y, si es así, bórrala aquí${o.side === 'compra' ? ' y apunta la compra' : ''}.</div>` : `<div class="muted">Le falta ${o.side === 'venta' ? 'subir' : 'bajar'} un <b>${pctS(g).replace(/^[+-]/, '')}</b> para ejecutarse.</div>`}
+        ${bar}</div>`;
+    }).join('');
+    return `<h2>📋 Tus órdenes en Trade Republic</h2>
+      <div class="small muted" style="margin-bottom:6px">Te aviso en el móvil cuando a una le falte menos de un 3% para ejecutarse y cuando llegue al límite. La app no toca nada en Trade Republic: si cambias o cancelas una orden allí, cámbiala también aquí.</div>
+      ${rows || '<div class="small muted">Aún no tienes ninguna apuntada.</div>'}
+      <details id="ordForm" style="margin-top:6px"><summary style="color:var(--accent)">Añadir una orden</summary>
+        <div class="row" style="gap:8px"><select id="oSide" style="width:auto"><option value="compra">Compra</option><option value="venta">Venta</option></select><select id="oA">${opts}<option value="">Otro (símbolo de Yahoo)…</option></select></div>
+        <input id="oSym" placeholder="Símbolo de Yahoo, p. ej. GOOG o XDWH.DE" style="display:none">
+        <input id="oNm" placeholder="Nombre (opcional)" style="display:none">
+        <div class="row" style="gap:8px"><input id="oLim" type="number" inputmode="decimal" step="0.01" placeholder="Límite (€)"><input id="oEur" type="number" inputmode="decimal" step="1" placeholder="Importe (€)"></div>
+        <div class="btns"><button class="btn" id="oSave">Guardar</button></div><input type="hidden" id="oIdx" value=""></details>`;
+  }
+  async function loadOrders() {
+    const box = $('#ordCard'); if (!box) return;
+    if (!orders().length) { box.innerHTML = ordersCardHtml({}); bindOrders(); return; }
+    box.innerHTML = ordersCardHtml({}); bindOrders();
+    const px = {}; await Promise.all(orders().map(async o => { px[o.id] = await orderPrice(o).catch(() => null); if (px[o.id]) o.fx = px[o.id].fx; }));
+    save('settings', settings); syncNotif();
+    if (!$('#ordCard')) return;
+    const open = $('#ordForm') && $('#ordForm').open;
+    box.innerHTML = ordersCardHtml(px); bindOrders(); if (open) $('#ordForm').open = true;
+  }
+  function bindOrders() {
+    const sel = $('#oA'); if (!sel) return;
+    const other = () => { const o = !sel.value; $('#oSym').style.display = o ? '' : 'none'; $('#oNm').style.display = o ? '' : 'none'; };
+    sel.onchange = other;
+    $('#ordCard').querySelectorAll('[data-odel]').forEach(b => b.onclick = () => { orders().splice(+b.dataset.odel, 1); save('settings', settings); syncNotif(); loadOrders(); });
+    $('#ordCard').querySelectorAll('[data-oed]').forEach(b => b.onclick = () => {
+      const o = orders()[+b.dataset.oed]; $('#ordForm').open = true; $('#oIdx').value = b.dataset.oed; $('#oSide').value = o.side;
+      if (assets.some(a => a.yahoo === o.sym)) sel.value = o.sym; else { sel.value = ''; $('#oSym').value = o.sym; $('#oNm').value = o.name; }
+      other(); $('#oLim').value = o.lim; $('#oEur').value = o.eur || ''; $('#oLim').focus(); });
+    $('#oSave').onclick = () => {
+      const sym = (sel.value || $('#oSym').value).trim(), lim = +String($('#oLim').value).replace(',', '.'), e = +String($('#oEur').value).replace(',', '.') || null;
+      if (!sym || !(lim > 0)) { toast('Pon el activo y el precio límite'); return; }
+      const a = assets.find(x => x.yahoo === sym), name = a ? a.name : ($('#oNm').value.trim() || sym);
+      const o = { id: Math.random().toString(36).slice(2, 9), sym, name, side: $('#oSide').value, lim, eur: e };
+      const i = $('#oIdx').value; if (i !== '') { o.id = orders()[+i].id; orders()[+i] = o; } else orders().push(o);
+      save('settings', settings); syncNotif(); toast('Orden guardada'); loadOrders();
+    };
+  }
+  /** Avisos para el móvil: cerca del límite (3%) y al llegar. Se pasan como avisos de precio en la moneda del activo. */
+  function orderAlerts() {
+    const out = [];
+    orders().forEach(o => { if (!(o.fx > 0) || !(o.lim > 0)) return; const buy = o.side !== 'venta', a = assets.find(x => x.yahoo === o.sym);
+      const near = buy ? o.lim * (1 + ORD_NEAR) : o.lim * (1 - ORD_NEAR);
+      out.push({ k: 'ordc:' + o.id + ':' + o.lim, sym: o.sym, name: o.name + (buy ? ' (compra)' : ' (venta)'), id: a ? a.id : null, v: near / o.fx, eur: o.lim, below: buy, what: 'ordcerca' });
+      out.push({ k: 'ord:' + o.id + ':' + o.lim, sym: o.sym, name: o.name + (buy ? ' (compra)' : ' (venta)'), id: a ? a.id : null, v: o.lim / o.fx, eur: o.lim, below: buy, what: 'orden' }); });
+    return out;
+  }
+
   // ---------- Vista: Cartera ----------
   function byValue(list) { const v = load('lastValues', {}); return list.map((a, i) => [a, i]).sort((x, y) => (v[y[0].id] || 0) - (v[x[0].id] || 0) || x[1] - y[1]).map(x => x[0]); }
   async function renderPortfolio() {
@@ -479,11 +547,13 @@
         <div class="btns" style="margin-top:10px"><button class="btn sec" id="taxBtn">Renta y plusvalías</button><button class="btn sec" id="jBtn">Diario de decisiones</button></div>
         <button class="btn" id="oppBtn" style="width:100%;margin-top:8px">🎯 Oportunidades de compra de hoy</button></div>
       <div class="card" id="alertsCard"><h2>Avisos</h2><div id="alerts" class="muted small">Analizando tus activos…</div></div>
+      <div class="card" id="ordCard"></div>
       <div class="card"><h2>Tus activos</h2><div id="list"></div><div class="small muted" style="margin-top:6px"><span class="sigb buy">💰</span> señal fuerte de compra · <span class="sigb sell">⚠️</span> señal fuerte de venta (en lugar del punto de color). El punto es el mismo resultado que ves en la ficha; mientras parpadea, aún se está analizando. Salen del análisis completo: gráfica, noticias, cuentas, analistas, directivos, grandes fondos y mercado. Orientativo.</div></div>
       <div class="disclaimer">${DISCLAIMER}</div>`;
     $('#taxBtn').onclick = () => go('renta');
     $('#jBtn').onclick = () => go('diario');
     $('#oppBtn').onclick = () => go('oportunidades');
+    loadOrders().catch(() => {});
     const list = $('#list');
     list.innerHTML = `<div class="phead"><span>Activo</span><span>Valor</span><span>Desde la compra</span></div>` + byValue(assets).map(a => `
       <div class="asset prow" data-id="${esc(a.id)}">
@@ -2222,6 +2292,10 @@
           if (a) { a.qty = q; a.avgEur = avg; a.costEur = q * avg; a.cost = 0; a.ops = []; delete a.seed; a.seeded = j.date ? 'exacta ' + j.date : 'exacta'; n++; } });
         persist(); clearCache(); toast(`Cargadas ${n} posiciones${miss.length ? ` (no se encontró: ${miss.join(', ')})` : ''}`); stack.length = 0; current = { name: 'cartera' }; render(); return;
       }
+      if (j.orders && !j.assets) { // órdenes limitadas: {"orders":[[símbolo Yahoo, nombre, "compra"|"venta", límite €, importe €, revisar?]]}
+        settings.orders = j.orders.map(([sym, name, side, lim, e, chk]) => ({ id: Math.random().toString(36).slice(2, 9), sym, name: (assets.find(a => a.yahoo === sym) || {}).name || name, side, lim: +lim, eur: +e || null, check: !!chk }));
+        save('settings', settings); syncNotif(); toast(`Cargadas ${settings.orders.length} órdenes`); stack.length = 0; current = { name: 'cartera' }; render(); return;
+      }
       if (j.plans && !j.assets) { // planes de inversión: {"plans":[["id", € al mes, día]], "date": "AAAA-MM-DD"}
         const since = j.date || isoDay(new Date());
         j.plans.forEach(([id]) => { if (!assets.some(a => a.id === id)) { const d = window.DEFAULT_ASSETS.find(x => x.id === id); if (d) assets.push(Object.assign({ qty: 0, cost: 0 }, d)); } });
@@ -2301,7 +2375,7 @@
       const list = (held.length ? held : assets).map(a => ({ id: a.id, name: a.name, sym: a.yahoo, crypto: isCrypto(a), q: (() => { try { return P.position(a).qty || 0; } catch (e) { return 0; } })(), fx: lastFx[a.id] || 0,
         buy: (a.rules || {}).buyBelow || 0, sell: (a.rules || {}).sellAbove || 0, stop: (a.rules || {}).stopBelow || 0 }));
       window.NativeNotif.setConfig(JSON.stringify(Object.assign({}, n, { repo: settings.dataRepo, branch: settings.branch, assets: list,
-        palerts: palerts().map(x => ({ k: x.k, sym: x.sym, name: x.name, id: x.id, v: x.v, eur: x.eur, below: x.below, what: x.what })),
+        palerts: palerts().map(x => ({ k: x.k, sym: x.sym, name: x.name, id: x.id, v: x.v, eur: x.eur, below: x.below, what: x.what })).concat(orderAlerts()),
         events: (evFeedV || []).map(e => ({ k: e.k, date: e.date, title: e.title, text: e.text, id: e.id })) })));
     } catch (e) {}
   }
