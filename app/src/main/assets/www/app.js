@@ -351,6 +351,7 @@
     list.querySelectorAll('.asset').forEach(el => el.onclick = () => go('detalle', el.dataset.id));
 
     let total = 0, invested = 0, plSum = 0, fxSum = 0, missing = 0;
+    const grp = { c: { inv: 0, val: 0, pl: 0 }, r: { inv: 0, val: 0, pl: 0 } }; // cripto y el resto
     const vals = {}, quick = {}, quickKind = {};
     const alerts = [];
     const fg = { stocks: await fearGreedStocks().catch(() => null), crypto: await fearGreedCrypto().catch(() => null) };
@@ -375,7 +376,7 @@
         vals[a.id] = sn.pos.qty > 0 ? sn.value : 0;
         if (sn.pos.qty > 0) {
           total += sn.value;
-          if (sn.plEur != null) { plSum += sn.plEur; invested += sn.value - sn.plEur; }
+          if (sn.plEur != null) { plSum += sn.plEur; invested += sn.value - sn.plEur; const g = grp[isCrypto(a) ? 'c' : 'r']; g.val += sn.value; g.pl += sn.plEur; g.inv += sn.value - sn.plEur; }
           if (sn.fxEffect != null) fxSum += sn.fxEffect * (sn.value - sn.plEur);
         }
         ev.alerts.forEach(x => alerts.push({ a, ...x }));
@@ -405,6 +406,9 @@
     if (invested > 0) {
       $('#totalPl').innerHTML = `<span class="${cls(plSum)}">${plSum >= 0 ? '+' : ''}${eur(plSum)} (${pctS(plSum / invested)})</span> <span class="muted">sobre lo invertido</span>` +
         (Math.abs(fxSum) >= 1 ? `<div class="muted">De eso, el efecto de la moneda es <span class="${cls(fxSum)}">${fxSum >= 0 ? '+' : ''}${eur(fxSum)}</span> (solo en los activos con el importe pagado en euros).</div>` : '');
+      // Lo invertido en cripto y en el resto, con su resultado, y el total.
+      const line = (t, g) => `<div class="split-row"><span>${t}</span><span>${eur(g.inv)}</span><span>${eur(g.val)}</span><span class="${cls(g.pl)}">${g.pl >= 0 ? '+' : ''}${eur(g.pl)}<small>${pctS(g.inv > 0 ? g.pl / g.inv : 0)}</small></span></div>`;
+      $('#totalPl').insertAdjacentHTML('beforeend', `<div class="split"><div class="split-row head"><span></span><span>Invertido</span><span>Vale hoy</span><span>Resultado</span></div>${grp.c.inv > 0 ? line('🪙 Cripto', grp.c) : ''}${line('📈 Resto', grp.r)}${line('<b>Total</b>', { inv: grp.c.inv + grp.r.inv, val: grp.c.val + grp.r.val, pl: grp.c.pl + grp.r.pl })}</div>`);
     } else $('#totalPl').innerHTML = '<span class="muted">Toca un activo, entra en «Mi posición» y apunta tus compras.</span>';
     if (missing) $('#totalPl').innerHTML += `<div class="warn">${missing} activo(s) sin datos. Revisa su símbolo en Ajustes.</div>`;
     const soon = (await keyEvents()).filter(e => { const dd = (Date.parse(e.date + 'T12:00:00') - Date.now()) / 86400000; return dd > -1 && dd <= 10; });
