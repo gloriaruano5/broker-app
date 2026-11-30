@@ -11,7 +11,7 @@
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* lleno: se ignora */ } }
   let assets = load('assets', null) || window.DEFAULT_ASSETS.map(a => Object.assign({ qty: 0, cost: 0 }, a));
   // Si la lista inicial se corrige (símbolos, ISIN), se actualiza en el móvil sin tocar cantidades ni operaciones.
-  const DEFAULTS_VERSION = 6; // 6: West Pharmaceutical
+  const DEFAULTS_VERSION = 7; // 6: West Pharmaceutical · 7: FTSE All-World
   if (load('defaultsVersion', 1) < DEFAULTS_VERSION) {
     assets.forEach(a => {
       const def = window.DEFAULT_ASSETS.find(d => d.id === a.id);
@@ -326,6 +326,149 @@
     ({ cartera: renderPortfolio, detalle: renderDetail, mercado: renderMarket, ajustes: renderSettings, editar: renderEdit, riesgo: renderRisk, agenda: renderAgenda, renta: renderTax, diario: renderJournal, oportunidades: renderOpps })[current.name](current.arg);
   }
 
+  // ---------- Importar compras desde Trade Republic (CSV de «Exportar transacciones») ----------
+  // ISIN conocidos de activos que no lo llevan en la lista (para reconocerlos en el archivo).
+  const KNOWN_ISIN = { nvda: 'US67066G1040', vst: 'US92840M1027', mp: 'US5533681012', rddt: 'US75734B1008', tsm: 'US8740391003', poet: 'CA73044W3021',
+    pdd: 'US7223041028', googl: 'US02079K3059', mitsu: 'JP3898400001', nucera: 'DE000NCA0001' };
+  function csvRows(text) {
+    const first = text.split(/\r?\n/)[0] || '';
+    const delim = [',', ';', '\t'].map(d => [d, first.split(d).length]).sort((x, y) => y[1] - x[1])[0][0];
+    const rows = []; let row = [], cur = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (q) { if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+      else if (ch === '"') q = true;
+      else if (ch === delim) { row.push(cur); cur = ''; }
+      else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cur); if (row.some(x => x.trim())) rows.push(row); row = []; cur = ''; }
+      else cur += ch;
+    }
+    row.push(cur); if (row.some(x => x.trim())) rows.push(row);
+    return rows;
+  }
+  function numAny(s) {
+    s = String(s || '').replace(/[^\d,.\-]/g, ''); if (!s) return null;
+    const c = s.lastIndexOf(','), d = s.lastIndexOf('.');
+    if (c > -1 && d > -1) s = c > d ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+    else if (c > -1) s = s.replace(',', '.');
+    const v = parseFloat(s); return isFinite(v) ? v : null;
+  }
+  function dateAny(s) {
+    s = String(s || '').trim(); let m;
+    if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})/))) return `${m[1]}-${m[2]}-${m[3]}`;
+    if ((m = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})/))) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+    return null;
+  }
+  /** Lee el archivo y devuelve las compras y ventas por activo, y lo que no se ha podido reconocer. */
+  function parseTR(text) {
+    const rows = csvRows(text.replace(/^﻿/, '')); if (rows.length < 2) return { error: 'El archivo está vacío o no tiene el formato esperado.' };
+    const H = rows[0].map(h => h.trim().toLowerCase());
+    const col = (re, not) => H.findIndex(h => re.test(h) && !(not && not.test(h)));
+    const cDate = (i => i >= 0 ? i : col(/date|datum|fecha|time/))(H.findIndex(h => /^(date|datum|fecha)$/.test(h)));
+    const cTypes = H.map((h, i) => /type|typ|tipo|categ|kind|art$|event|subtype/.test(h) ? i : -1).filter(i => i >= 0);
+    const cIsin = col(/isin/), cName = (i => i >= 0 ? i : col(/name|asset|instrument|wertpapier|title|titel|descri|beschreib/, /class|type|account|categ/))(col(/^(name|nombre|wertpapier|instrument|titel|title|asset)$/)), cSh = col(/shares|quantity|qty|anzahl|stück|stueck|cantidad|acciones|units|títulos/);
+    const cAmt = col(/^(amount|betrag|importe|total|value|wert)$/) >= 0 ? col(/^(amount|betrag|importe|total|value|wert)$/) : col(/amount|betrag|importe|total/, /original|fee|tax|gebühr|steuer/);
+    const cPx = col(/price|kurs|precio/), cFee = col(/fee|gebühr|gebuehr|comisi/), cTax = col(/tax|steuer|impuesto/);
+    if (cDate < 0 || (cSh < 0 && cAmt < 0)) return { error: 'No encuentro las columnas de fecha, cantidad o importe. Mándame el archivo y lo adapto.', headers: H };
+    const ISIN_RE = /\b[A-Z]{2}[A-Z0-9]{9}\d\b/;
+    const isinOf = a => a.isin || KNOWN_ISIN[a.id] || null;
+    const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]/g, ' ');
+    const byName = nm => { const n = ' ' + norm(nm) + ' '; let best = null, bs = 0;
+      assets.forEach(a => { const w = norm(a.name.replace(/\(.*?\)/g, '')).split(' ').filter(x => x.length > 2 && !['usd', 'acc', 'dist', 'core', 'msci'].includes(x));
+        const sc = w.filter(x => n.includes(' ' + x)).length / (w.length || 1); if (sc > bs) { bs = sc; best = a; } });
+      return bs >= 0.99 ? best : null; };
+    const by = {}, unknown = {}; let skipped = 0, lastDate = '';
+    rows.slice(1).forEach(r => {
+      const t = cTypes.map(i => r[i] || '').join(' ').toLowerCase();
+      let sell = /sell|verkauf|venta/.test(t), buy = !sell && /buy|kauf|compra|savings|sparplan|plan|purchase|round.?up|saveback|order/.test(t);
+      // Si el tipo solo dice «operación», se mira el signo: dinero que sale = compra, dinero que entra = venta.
+      if (!buy && !sell && /trade|execut|ausf|ejecu|operaci/.test(t)) { const sa = cAmt >= 0 ? numAny(r[cAmt]) : null, ss = cSh >= 0 ? numAny(r[cSh]) : null; sell = (sa != null && sa > 0) || (ss != null && ss < 0); buy = !sell; }
+      if (!buy && !sell) { skipped++; return; }
+      const date = dateAny(r[cDate]); if (!date) { skipped++; return; }
+      const isin = (cIsin >= 0 && (r[cIsin] || '').trim()) || (r.join(' ').match(ISIN_RE) || [])[0] || null;
+      const nm = cName >= 0 ? r[cName] : '';
+      let a = isin ? assets.find(x => isinOf(x) === isin) : null; if (!a) a = byName(nm);
+      let qty = cSh >= 0 ? Math.abs(numAny(r[cSh]) || 0) : 0, amt = cAmt >= 0 ? Math.abs(numAny(r[cAmt]) || 0) : 0;
+      const px = cPx >= 0 ? Math.abs(numAny(r[cPx]) || 0) : 0, fee = cFee >= 0 ? Math.abs(numAny(r[cFee]) || 0) : 0, tax = cTax >= 0 ? Math.abs(numAny(r[cTax]) || 0) : 0;
+      if (!qty && amt && px) qty = amt / px; if (!amt && qty && px) amt = qty * px;
+      if (!(qty > 0) || !(amt > 0)) { skipped++; return; }
+      if (!a) { const k = isin || nm || '?'; unknown[k] = (unknown[k] || 0) + 1; return; }
+      // En una compra lo pagado incluye la comisión; en una venta se resta (y los impuestos retenidos).
+      const eurV = sell ? Math.max(0, amt - fee - tax) : amt + fee;
+      (by[a.id] = by[a.id] || []).push({ type: sell ? 'venta' : 'compra', date, qty, eur: Math.round(eurV * 100) / 100 });
+      if (date > lastDate) lastDate = date;
+    });
+    return { by, unknown, skipped, lastDate, headers: H };
+  }
+  function trPreviewHtml(res) {
+    if (res.error) return `<div class="small warn">${esc(res.error)}${res.headers ? `<div class="muted">Columnas: ${esc(res.headers.join(', '))}</div>` : ''}</div>`;
+    const ids = Object.keys(res.by);
+    if (!ids.length) return `<div class="small warn">No he encontrado compras ni ventas de tus activos en el archivo.${Object.keys(res.unknown).length ? ` Hay operaciones de: ${esc(Object.keys(res.unknown).slice(0, 8).join(', '))}.` : ''}</div>`;
+    const P = window.Portfolio;
+    return `<div class="small"><b>Esto es lo que he encontrado:</b></div>
+      ${ids.map(id => { const a = assets.find(x => x.id === id), L = res.by[id], q = L.reduce((x, o) => x + (o.type === 'compra' ? o.qty : -o.qty), 0), now = (() => { try { return P.position(a).qty; } catch (e) { return 0; } })();
+        const ok = Math.abs(q - now) <= Math.max(1e-6, now * 0.005);
+        return `<div class="reason small"><b>${esc(a.name)}</b>: ${L.filter(o => o.type === 'compra').length} compras${L.some(o => o.type === 'venta') ? ` y ${L.filter(o => o.type === 'venta').length} ventas` : ''}, desde el ${new Date(L.map(o => o.date).sort()[0] + 'T12:00').toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' })}. Acciones según el archivo: <b>${num(q, 6)}</b> · en la app: ${num(now, 6)} ${ok ? '<span class="up">✓</span>' : '<span class="warn">(no coinciden: puede que el archivo no tenga todo el historial)</span>'}</div>`; }).join('')}
+      ${Object.keys(res.unknown).length ? `<div class="small muted">No reconocidos (no están en tu lista): ${esc(Object.keys(res.unknown).slice(0, 10).join(', '))}.</div>` : ''}
+      <div class="small muted">${res.skipped} movimientos que no son compras ni ventas (ingresos, intereses, dividendos, tarjeta…) se han ignorado.</div>
+      <div class="btns"><button class="btn" id="trApply">Usar estas compras</button></div>
+      <div class="small muted">Sustituye las compras de esos activos por las del archivo, con su fecha y lo que pagaste en euros (comisión incluida). Los demás activos no se tocan. Si el archivo no tiene todo el historial de un activo, mejor no lo uses para ese.</div>`;
+  }
+  async function applyTR(res) {
+    let n = 0;
+    for (const [id, L] of Object.entries(res.by)) {
+      const a = assets.find(x => x.id === id); if (!a) continue;
+      const d = await daily(a).catch(() => null), fx = d ? await fxToEur(d.meta.currency).catch(() => 1) : 1;
+      // Precio en la moneda del activo, aproximado con el cambio de hoy (lo exacto es lo pagado en euros).
+      a.ops = L.map(o => ({ type: o.type, date: o.date, qty: o.qty, price: o.eur / o.qty / (fx || 1), eur: o.eur, tr: true }));
+      delete a.seed; a.qty = 0; a.cost = 0; delete a.avgEur; delete a.costEur; a.seeded = 'Trade Republic ' + res.lastDate; n++;
+    }
+    // Las ejecuciones de los planes que ya vienen en el archivo no se vuelven a sumar.
+    plans().forEach(p => { if (res.by[p.id] && p.since) { p.done = [...new Set([...(p.done || []), ...execDates(p, p.since, res.lastDate)])]; } });
+    save('settings', settings); persist(); clearCache();
+    toast(`Cargadas las compras de ${n} activo(s) desde Trade Republic`);
+    stack.length = 0; current = { name: 'cartera' }; render();
+  }
+  function trCardHtml() {
+    return `<div class="card" id="trCard"><h2>📥 Importar compras de Trade Republic</h2>
+      <div class="small muted" style="margin-bottom:6px">En Trade Republic: Perfil › Extractos de cuenta › Exportar transacciones. Guarda el archivo CSV en el móvil y elígelo aquí. La app lee las compras y ventas (también las de los planes) con su fecha y lo que pagaste. Los PDF de cada orden no se pueden leer: usa el CSV.</div>
+      <input type="file" id="trFile" accept=".csv,text/csv,text/plain">
+      <div id="trOut" style="margin-top:6px"></div></div>`;
+  }
+  function bindTR() {
+    const f = $('#trFile'); if (!f) return;
+    f.onchange = () => { const file = f.files && f.files[0]; if (!file) return;
+      const rd = new FileReader();
+      rd.onload = () => { const res = parseTR(String(rd.result || '')); $('#trOut').innerHTML = trPreviewHtml(res); if ($('#trApply')) $('#trApply').onclick = () => applyTR(res); };
+      rd.onerror = () => { $('#trOut').innerHTML = '<div class="small warn">No se ha podido leer el archivo.</div>'; };
+      rd.readAsText(file, 'UTF-8'); };
+  }
+
+  // ---------- Comparación con el índice mundial ----------
+  /** Valor de la cartera y dinero metido, un registro por día (en el móvil), para compararla con el FTSE All-World. */
+  function logValue(v, inv) {
+    if (!(v > 0) || !(inv > 0)) return;
+    const d = isoDay(new Date()), L = load('valLog', []).filter(x => x.d !== d);
+    L.push({ d, v: Math.round(v * 100) / 100, i: Math.round(inv * 100) / 100 }); save('valLog', L.slice(-1500));
+  }
+  /** Rentabilidad de la cartera (sin contar el dinero nuevo) y del FTSE All-World en el mismo periodo, y cuánto tendrías si cada euro hubiera ido al índice el mismo día. */
+  async function benchmark() {
+    const L = load('valLog', []); if (L.length < 2) return { first: L[0] && L[0].d };
+    const d = await yahoo('VWCE.DE', '2y', '1d').catch(() => null); if (!d || !d.c.length) return null;
+    const at = iso => { const t = Date.parse(iso + 'T23:59:59') / 1000; let px = null; for (let i = 0; i < d.t.length; i++) { if (d.t[i] <= t) px = d.c[i]; else break; } return px; };
+    let tw = 1, units = L[0].v / (at(L[0].d) || d.c[0]);
+    for (let k = 1; k < L.length; k++) { const a = L[k - 1], b = L[k], flow = b.i - a.i; tw *= (b.v - flow) / a.v; const p = at(b.d); if (p > 0) units += flow / p; }
+    const idx0 = at(L[0].d), idx1 = d.meta.price || d.c[d.c.length - 1];
+    return { first: L[0].d, mine: tw - 1, idx: idx0 ? idx1 / idx0 - 1 : null, idxVal: units * idx1, val: L[L.length - 1].v, inv: L[L.length - 1].i - L[0].i + L[0].v };
+  }
+  function benchHtml(b) {
+    if (!b) return '';
+    const since = b.first ? new Date(b.first + 'T12:00').toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }) : '';
+    if (b.mine == null) return `<div class="small muted" style="margin-top:6px">📊 Comparación con el FTSE All-World: empieza ${since ? 'el ' + since : 'hoy'}. Desde mañana verás si tu cartera lo hace mejor o peor que el índice mundial.</div>`;
+    const diff = b.val - b.idxVal;
+    return `<div class="small" style="margin-top:6px">📊 <b>Frente al FTSE All-World</b> (desde el ${since}): tu cartera <b class="${cls(b.mine)}">${pctS(b.mine)}</b> · el índice <b class="${cls(b.idx)}">${pctS(b.idx)}</b>.
+      <div class="muted">Con el mismo dinero en las mismas fechas, en el índice tendrías ${eur(b.idxVal)}; tienes ${eur(b.val)} (<span class="${cls(diff)}">${diff >= 0 ? '+' : ''}${eur(diff)}</span>). No cuenta el dinero que metes, solo cómo rinde.</div></div>`;
+  }
+
   // ---------- Vista: Cartera ----------
   function byValue(list) { const v = load('lastValues', {}); return list.map((a, i) => [a, i]).sort((x, y) => (v[y[0].id] || 0) - (v[x[0].id] || 0) || x[1] - y[1]).map(x => x[0]); }
   async function renderPortfolio() {
@@ -352,7 +495,7 @@
 
     let total = 0, invested = 0, plSum = 0, fxSum = 0, missing = 0;
     const grp = { c: { inv: 0, val: 0, pl: 0 }, r: { inv: 0, val: 0, pl: 0 } }; // cripto y el resto
-    const vals = {}, quick = {}, quickKind = {};
+    const vals = {}, quick = {}, quickKind = {}, fxs = {};
     const alerts = [];
     const fg = { stocks: await fearGreedStocks().catch(() => null), crypto: await fearGreedCrypto().catch(() => null) };
     await Promise.all(assets.map(async a => {
@@ -373,7 +516,7 @@
           $('#px-' + a.id).textContent = num(sn.price * sn.fx, 2) + ' €';
           chEl.innerHTML = `<b>${esc(pctS(ch))}</b><span>hoy</span>`; chEl.className = 'chg ' + cls(ch);
         }
-        vals[a.id] = sn.pos.qty > 0 ? sn.value : 0;
+        vals[a.id] = sn.pos.qty > 0 ? sn.value : 0; fxs[a.id] = sn.fx;
         if (sn.pos.qty > 0) {
           total += sn.value;
           if (sn.plEur != null) { plSum += sn.plEur; invested += sn.value - sn.plEur; const g = grp[isCrypto(a) ? 'c' : 'r']; g.val += sn.value; g.pl += sn.plEur; g.inv += sn.value - sn.plEur; }
@@ -401,6 +544,7 @@
     })).catch(() => {});
     // Ordenar por valor actual (lo que sacarías vendiendo hoy), de mayor a menor; se recuerda para la próxima vez.
     save('lastValues', Object.assign(load('lastValues', {}), vals));
+    save('lastFx', Object.assign(load('lastFx', {}), fxs)); syncNotif();
     byValue(assets).forEach(a => { const el = list.querySelector(`[data-id="${CSS.escape(a.id)}"]`); if (el) list.appendChild(el); });
     $('#total').textContent = total > 0 ? eur(total) : 'Añade tus cantidades';
     if (invested > 0) {
@@ -408,7 +552,9 @@
         (Math.abs(fxSum) >= 1 ? `<div class="muted">De eso, el efecto de la moneda es <span class="${cls(fxSum)}">${fxSum >= 0 ? '+' : ''}${eur(fxSum)}</span> (solo en los activos con el importe pagado en euros).</div>` : '');
       // Lo invertido en cripto y en el resto, con su resultado, y el total.
       const line = (t, g) => `<div class="split-row"><span>${t}</span><span>${eur(g.inv)}</span><span>${eur(g.val)}</span><span class="${cls(g.pl)}">${g.pl >= 0 ? '+' : ''}${eur(g.pl)}<small>${pctS(g.inv > 0 ? g.pl / g.inv : 0)}</small></span></div>`;
-      $('#totalPl').insertAdjacentHTML('beforeend', `<div class="split"><div class="split-row head"><span></span><span>Invertido</span><span>Vale hoy</span><span>Resultado</span></div>${grp.c.inv > 0 ? line('🪙 Cripto', grp.c) : ''}${line('📈 Resto', grp.r)}${line('<b>Total</b>', { inv: grp.c.inv + grp.r.inv, val: grp.c.val + grp.r.val, pl: grp.c.pl + grp.r.pl })}</div>`);
+      if (!missing) logValue(total, invested);
+      benchmark().then(b => { const el = $('#benchBox'); if (el) el.innerHTML = benchHtml(b); }).catch(() => {});
+      $('#totalPl').insertAdjacentHTML('beforeend', `<div class="split"><div class="split-row head"><span></span><span>Invertido</span><span>Vale hoy</span><span>Resultado</span></div>${grp.c.inv > 0 ? line('🪙 Cripto', grp.c) : ''}${line('📈 Resto', grp.r)}${line('<b>Total</b>', { inv: grp.c.inv + grp.r.inv, val: grp.c.val + grp.r.val, pl: grp.c.pl + grp.r.pl })}</div><div id="benchBox"></div>`);
     } else $('#totalPl').innerHTML = '<span class="muted">Toca un activo, entra en «Mi posición» y apunta tus compras.</span>';
     if (missing) $('#totalPl').innerHTML += `<div class="warn">${missing} activo(s) sin datos. Revisa su símbolo en Ajustes.</div>`;
     const soon = (await keyEvents()).filter(e => { const dd = (Date.parse(e.date + 'T12:00:00') - Date.now()) / 86400000; return dd > -1 && dd <= 10; });
@@ -440,14 +586,19 @@
   // ---------- Reparto según riesgo ----------
   const PLAN_CAPS = { asset: 0.15, groups: { Cripto: 0.15 } };
   let btCache = null;
+  const CORE_IDS = ['allworld', 'sp500'];
   function riskPlan(snaps) {
     const held = snaps.filter(s => s.value > 0);
     if (held.length < 3) return null;
     const total = held.reduce((x, s) => x + s.value, 0);
     const vols = {}, groups = {}, cur = {};
     const mode = settings.planMode || 'igual';
-    held.forEach(s => { vols[s.a.id] = mode === 'igual' ? 1 : A.volatility(s.d.c, 250) || 0.5; groups[s.a.id] = isCrypto(s.a) ? 'Cripto' : 'Otro'; cur[s.a.id] = s.value / total; });
+    // Los fondos indexados amplios (FTSE All-World, S&P 500) son el núcleo: se dejan con el peso que tú les das y el reparto se hace con el resto.
+    const core = new Set(held.filter(s => CORE_IDS.includes(s.a.id)).map(s => s.a.id));
+    held.forEach(s => { cur[s.a.id] = s.value / total; if (core.has(s.a.id)) return; vols[s.a.id] = mode === 'igual' ? 1 : A.volatility(s.d.c, 250) || 0.5; groups[s.a.id] = isCrypto(s.a) ? 'Cripto' : 'Otro'; });
+    const coreW = [...core].reduce((x, id) => x + cur[id], 0);
     const tw = window.Portfolio.riskWeights(vols, groups, PLAN_CAPS);
+    Object.keys(tw).forEach(id => tw[id] *= 1 - coreW); core.forEach(id => tw[id] = cur[id]);
     const rows = window.Portfolio.rebalancePlan(cur, tw, total).map(r => ({ ...r, name: held.find(s => s.a.id === r.id).a.name }));
     let test = '';
     const pf = btCache && btCache.portfolio;
@@ -507,10 +658,14 @@
     plan.rows.forEach(r => { if (!mineIds.has(r.id)) return; const b = sig[r.id] && sig[r.id].b; if (b === 'sell') return;
       wt[r.id] = Math.min(3, r.tw / Math.max(r.cw, 0.005)) * (b === 'caut' ? 0.5 : 1); });
     plans().forEach(p => { if (!(p.id in wt) && !plan.rows.some(r => r.id === p.id)) wt[p.id] = 1; }); // sin cantidad aún: peso normal
+    // El núcleo (fondo indexado mundial) mantiene su importe: solo se reparte el resto.
+    const coreP = plans().filter(p => CORE_IDS.includes(p.id)); coreP.forEach(p => delete wt[p.id]);
+    const Mr = M - coreP.reduce((x, p) => x + (+p.eur || 0), 0);
     const ws = Object.values(wt).reduce((x, y) => x + y, 0) || 1;
-    const prop = {}; Object.entries(wt).forEach(([id, w]) => prop[id] = Math.max(15, Math.round(w / ws * M / 5) * 5));
+    const prop = {}; Object.entries(wt).forEach(([id, w]) => prop[id] = Math.max(15, Math.round(w / ws * Mr / 5) * 5));
     const topId = Object.keys(wt).sort((x, y) => wt[y] - wt[x])[0];
-    if (topId) prop[topId] += M - Object.values(prop).reduce((x, y) => x + y, 0);
+    if (topId) prop[topId] += Mr - Object.values(prop).reduce((x, y) => x + y, 0);
+    coreP.forEach(p => prop[p.id] = (prop[p.id] || 0) + (+p.eur || 0));
     // Fuera de tus planes: los que más lejos están de su peso y no tienen señal de precaución.
     const extra = plan.rows.filter(r => !mineIds.has(r.id) && sig[r.id] && sig[r.id].b !== 'caut' && sig[r.id].b !== 'sell' && r.tw - r.cw > 0.015)
       .sort((x, y) => (y.tw - y.cw) - (x.tw - x.cw)).slice(0, 3).map(r => ({ name: (assets.find(a => a.id === r.id) || {}).name || r.id, cw: r.cw, tw: r.tw, label: sig[r.id].label }));
@@ -520,9 +675,30 @@
       .sort((x, y) => y.prop - x.prop || y.now - x.now);
     return { M, rows, extra };
   }
-  function plansCardHtml(pp) {
+  /** Cómo cambiaría el peso de cada activo con las aportaciones de los planes, si los precios no se movieran. */
+  function planProjection(snaps, pp) {
+    const L = plans(); if (!L.length) return null;
+    const val = {}; snaps.forEach(s => { if (s.value > 0) val[s.a.id] = s.value; });
+    const tot0 = Object.values(val).reduce((x, y) => x + y, 0), M = planTotal(); if (!(tot0 > 0)) return null;
+    const ids = [...new Set(L.map(p => p.id))];
+    const w = (id, m) => ((val[id] || 0) + m * L.filter(p => p.id === id).reduce((x, p) => x + (+p.eur || 0), 0)) / (tot0 + m * M);
+    const tw = id => { const r = pp && pp.rows.find(x => x.id === id); return r && !CORE_IDS.includes(id) && (r.tw > 0 || r.cw > 0) ? r.tw : null; };
+    return { M, tot0, rows: ids.map(id => ({ id, name: (assets.find(a => a.id === id) || {}).name || id, w0: w(id, 0), w6: w(id, 6), w12: w(id, 12), tw: tw(id) })).sort((x, y) => y.w12 - x.w12) };
+  }
+  function projHtml(pr) {
+    if (!pr) return '';
+    const P = v => num(v * 100, 1) + '%';
+    const arrow = r => r.tw == null ? '' : Math.abs(r.w12 - r.tw) < Math.abs(r.w0 - r.tw) ? ' <span class="up">✓</span>' : ' <span class="warn">↗</span>';
+    return `<h3 style="margin-top:12px">Cómo se va equilibrando tu cartera</h3>
+      <div class="small muted" style="margin-bottom:4px">Peso de cada activo de tus planes hoy, dentro de 6 meses y dentro de 1 año metiendo ${eur(pr.M)} al mes (como si los precios no se movieran). ✓ = se acerca a su peso propuesto; ↗ = se aleja. El FTSE All-World es el núcleo: su peso lo decides tú.</div>
+      <div class="split" style="border-top:0;padding-top:0"><div class="split-row head"><span></span><span>Hoy</span><span>6 meses</span><span>1 año</span></div>
+      ${pr.rows.map(r => `<div class="split-row"><span style="white-space:normal">${esc(r.name)}</span><span>${P(r.w0)}</span><span>${P(r.w6)}</span><span>${P(r.w12)}${arrow(r)}</span></div>`).join('')}
+      <div class="split-row"><span>Cartera</span><span>${eur(pr.tot0)}</span><span>${eur(pr.tot0 + 6 * pr.M)}</span><span>${eur(pr.tot0 + 12 * pr.M)}</span></div></div>
+      ${pr.rows.some(r => r.tw != null) ? `<div class="small muted">Peso propuesto: ${pr.rows.filter(r => r.tw != null).map(r => `${esc(r.name)} ${P(r.tw)}`).join(' · ')}.</div>` : ''}`;
+  }
+  function plansCardHtml(pp, proj) {
     const L = plans(), held = assets.filter(a => { try { return window.Portfolio.position(a).qty > 0; } catch (e) { return false; } });
-    const why = r => r.sig && r.sig.b === 'sell' ? `pausar: la app dice «${r.sig.label}»` : r.sig && r.sig.b === 'caut' && r.prop < r.now ? `menos: la app dice «${r.sig.label}»` : r.prop > r.now ? (r.cw > r.tw ? `recibe lo que dejan los que bajan (pesa ${num(r.cw * 100, 1)}%, objetivo ${num(r.tw * 100, 1)}%)` : `pesa ${num(r.cw * 100, 1)}%, objetivo ${num(r.tw * 100, 1)}%`) : r.prop < r.now ? (`ya pesa ${num(r.cw * 100, 1)}% (objetivo ${num(r.tw * 100, 1)}%)`) : 'igual';
+    const why = r => CORE_IDS.includes(r.id) ? 'núcleo de la cartera (fondo mundial): se mantiene tu importe' : r.sig && r.sig.b === 'sell' ? `pausar: la app dice «${r.sig.label}»` : r.sig && r.sig.b === 'caut' && r.prop < r.now ? `menos: la app dice «${r.sig.label}»` : r.prop > r.now ? (r.cw > r.tw ? `recibe lo que dejan los que bajan (pesa ${num(r.cw * 100, 1)}%, objetivo ${num(r.tw * 100, 1)}%)` : `pesa ${num(r.cw * 100, 1)}%, objetivo ${num(r.tw * 100, 1)}%`) : r.prop < r.now ? (`ya pesa ${num(r.cw * 100, 1)}% (objetivo ${num(r.tw * 100, 1)}%)`) : 'igual';
     return `<h2>📅 Tus planes de inversión</h2>
       ${L.length ? L.map((p, i) => `<div class="reason row small"><span class="grow"><b>${esc((assets.find(a => a.id === p.id) || {}).name || p.id)}</b>: ${eur(+p.eur)} el día ${p.day} de cada mes · próxima ${new Date(nextExec(p) + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "short" })}${p.done && p.done.length ? ` · ${p.done.length} ya sumada(s)` : ''}</span><button class="icon" data-pldel="${i}">✕</button></div>`).join('') : '<div class="small muted">Aún no has apuntado ninguno.</div>'}
       <details style="margin-top:6px"><summary style="color:var(--accent)">Añadir un plan</summary>
@@ -534,6 +710,7 @@
         ${pp.extra.length ? `<div class="small" style="margin-top:8px"><b>Fuera de tus planes</b>, los que más lejos están de su peso: ${pp.extra.map(x => `${esc(x.name)} (pesa ${num(x.cw * 100, 1)}%, objetivo ${num(x.tw * 100, 1)}%, «${esc(x.label)}»)`).join('; ')}. Si quieres, podrías abrir un plan en alguno y bajar los que ya pesan de más.</div>` : ''}
         <div class="btns"><button class="btn sec" id="plApply">Ya los he cambiado en Trade Republic</button></div>
         <div class="small muted">La app no cambia nada en Trade Republic: los cambios los haces tú allí. Pulsa el botón cuando lo hayas hecho y la app usará los nuevos importes.</div>` : L.length ? '<div class="small muted" style="margin-top:6px">Para proponer importes hacen falta al menos 3 activos con cantidad.</div>' : ''}
+      ${projHtml(proj)}
       <div class="small muted" style="margin-top:6px">Cada vez que se ejecuta un plan, la app suma la compra a tu posición con el precio de cierre de ese día (puede variar un poco del real). Si vuelves a cargar tus posiciones exactas, no se duplica. Orientativo, no es asesoramiento financiero.</div>`;
   }
   async function loadPlans(snaps) {
@@ -541,7 +718,7 @@
     box.innerHTML = plansCardHtml(null) + '<div class="small muted">Calculando importes propuestos…</div>';
     const pp = await planProposal(snaps).catch(() => null);
     if (current.name !== 'riesgo' || !$('#plansCard')) return;
-    box.innerHTML = plansCardHtml(pp);
+    box.innerHTML = plansCardHtml(pp, planProjection(snaps, pp));
     box.querySelectorAll('[data-pldel]').forEach(b => b.onclick = () => { plans().splice(+b.dataset.pldel, 1); save('settings', settings); loadPlans(snaps); });
     $('#plAdd').onclick = () => { const e = +$('#plE').value; if (!(e > 0)) { toast('Pon el importe al mes'); return; }
       plans().push({ id: $('#plA').value, eur: e, day: +$('#plD').value, since: isoDay(new Date()) }); save('settings', settings); loadPlans(snaps); };
@@ -1998,6 +2175,7 @@
     view.innerHTML = `
       <div class="card"><h2>Apariencia</h2><div class="small muted" style="margin-bottom:8px">Color de fondo de la app.</div>
         <div class="themes">${THEMES_BG.map(([k, l, c]) => `<button data-theme-k="${k}" class="${(settings.theme || '') === k ? 'on' : ''}"><i style="background:${c}"></i>${l}</button>`).join('')}</div></div>
+      ${trCardHtml()}
       <div class="card"><h2>Mis activos</h2>
         ${assets.map((a, i) => `<div class="asset"><div class="grow"><div class="name">${esc(a.name)}</div><div class="small muted">${esc(a.yahoo)}${a.sec ? ' · SEC ' + esc(a.sec) : ''}</div></div>
           <button class="icon" data-up="${i}">↑</button><button class="icon" data-ed="${esc(a.id)}">✎</button></div>`).join('')}
@@ -2033,6 +2211,7 @@
       el.insertAdjacentHTML('afterend', `<div class="small muted" style="margin-top:8px"><b>Prueba histórica</b> (${esc(bt.updated)}, ${Object.keys(bt.assets).length} activos): 3 meses después de una señal favorable, el activo rindió ${f('fava')} frente a su media antes de 2022 y ${f('favb')} desde 2022; tras «Precaución», ${f('unfa')} y ${f('unfb')}. Los rangos acertaron el ${c[4] ? (c[4] * 100).toFixed(0) : '–'}% a 1 mes, ${c[13] ? (c[13] * 100).toFixed(0) : '–'}% a 3 meses y ${c[52] ? (c[52] * 100).toFixed(0) : '–'}% a 12 meses (objetivo 80%). La ventaja es pequeña: sirve más para evitar caídas que para acertar subidas.</div>`); });
     $('#chkBtn').onclick = async () => { $('#chkBox').textContent = 'Comprobando los ' + assets.length + ' activos…'; showChk(await dataCheck(true).catch(() => null)); };
     $('#expBtn').onclick = () => { $('#backup').value = JSON.stringify({ assets, settings }); $('#backup').select(); };
+    bindTR();
     $('#impBtn').onclick = () => { try { const j = JSON.parse($('#backup').value);
       if (j.pos && !j.assets) { // posiciones exactas del bróker: {"pos":{"id":[acciones, precio medio en €]}}
         let n = 0;
@@ -2045,6 +2224,8 @@
       }
       if (j.plans && !j.assets) { // planes de inversión: {"plans":[["id", € al mes, día]], "date": "AAAA-MM-DD"}
         const since = j.date || isoDay(new Date());
+        j.plans.forEach(([id]) => { if (!assets.some(a => a.id === id)) { const d = window.DEFAULT_ASSETS.find(x => x.id === id); if (d) assets.push(Object.assign({ qty: 0, cost: 0 }, d)); } });
+        persist();
         settings.plans = j.plans.filter(([id]) => assets.some(a => a.id === id)).map(([id, e, day]) => ({ id, eur: +e, day: +day, since }));
         save('settings', settings); toast(`Cargados ${settings.plans.length} planes de inversión`); return;
       }
@@ -2109,14 +2290,15 @@
   }
 
   // ---------- Notificaciones en el móvil (las envía Android aunque la app esté cerrada) ----------
-  const NOTIF_DEF = { on: true, move: true, moveTh: 0.08, levels: true, ev: true, signal: true, fg: true, ins: true, max: 3, quiet: true };
+  const NOTIF_DEF = { on: true, move: true, moveTh: 0.08, levels: true, ev: true, signal: true, fg: true, ins: true, max: 3, quiet: true, week: true };
   const notifCfg = () => Object.assign({}, NOTIF_DEF, settings.notif || {});
   function syncNotif() {
     if (!window.NativeNotif) return;
     try {
       const n = notifCfg(), P = window.Portfolio;
       const held = assets.filter(a => { try { return P.position(a).qty > 0; } catch (e) { return a.qty > 0; } });
-      const list = (held.length ? held : assets).map(a => ({ id: a.id, name: a.name, sym: a.yahoo, crypto: isCrypto(a),
+      const lastFx = load('lastFx', {});
+      const list = (held.length ? held : assets).map(a => ({ id: a.id, name: a.name, sym: a.yahoo, crypto: isCrypto(a), q: (() => { try { return P.position(a).qty || 0; } catch (e) { return 0; } })(), fx: lastFx[a.id] || 0,
         buy: (a.rules || {}).buyBelow || 0, sell: (a.rules || {}).sellAbove || 0, stop: (a.rules || {}).stopBelow || 0 }));
       window.NativeNotif.setConfig(JSON.stringify(Object.assign({}, n, { repo: settings.dataRepo, branch: settings.branch, assets: list,
         palerts: palerts().map(x => ({ k: x.k, sym: x.sym, name: x.name, id: x.id, v: x.v, eur: x.eur, below: x.below, what: x.what })),
@@ -2137,6 +2319,7 @@
       ${ck('on', '<b>Recibir avisos en el móvil</b>', 'La app revisa tu cartera cada 2 horas más o menos, aunque esté cerrada.')}
       <div id="notifOpts" style="${n.on ? '' : 'opacity:.45;pointer-events:none'}">
       ${ck('levels', 'Tus precios de aviso', 'Los que pones en «Mi posición» (comprar más, vender, salida) y los que activas con 🔔 en Oportunidades.')}
+      ${ck('week', 'Resumen de la semana', 'El domingo por la tarde: lo que ha ganado o perdido tu cartera, frente al FTSE All-World, lo mejor y lo peor, y los eventos de la semana siguiente.')}
       ${ck('ev', 'Eventos importantes', 'El día antes de que tus empresas presenten resultados y de reuniones de bancos centrales u otros eventos de impacto alto que te afecten.')}
       ${ck('move', 'Movimientos fuertes del día', `Si un activo tuyo sube o baja más de <select id="nTh" style="width:auto;display:inline-block;padding:2px 6px;margin:0">${[0.05, 0.08, 0.1, 0.15].map(v => `<option value="${v}" ${v === n.moveTh ? 'selected' : ''}>${v * 100}%</option>`).join('')}</select> en un día (en criptos, 1,5 veces eso).`)}
       ${ck('signal', 'Cambios importantes de la señal', 'Cuando un activo pasa a «Comprar», «Reducir» o «Precaución», o sale de ahí. Una vez al día.')}

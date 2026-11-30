@@ -9,6 +9,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -40,6 +42,8 @@ public class MainActivity extends Activity {
     private WebView webView;
     private String pendingAsset;
     private boolean loaded;
+    private ValueCallback<Uri[]> fileCb;
+    private static final int PICK_FILE = 41;
     private final ExecutorService pool = Executors.newFixedThreadPool(6);
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -81,6 +85,22 @@ public class MainActivity extends Activity {
                 if ("appassets.androidplatform.net".equals(u.getHost())) return false;
                 // Los enlaces externos (noticias, documentos SEC) se abren en el navegador.
                 startActivity(new Intent(Intent.ACTION_VIEW, u));
+                return true;
+            }
+        });
+
+        // Para elegir un archivo (por ejemplo, la exportación de Trade Republic) desde un <input type="file">.
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb, FileChooserParams params) {
+                if (fileCb != null) fileCb.onReceiveValue(null);
+                fileCb = cb;
+                Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("*/*");
+                i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"text/csv", "text/comma-separated-values", "text/plain", "application/vnd.ms-excel", "application/octet-stream"});
+                try { startActivityForResult(Intent.createChooser(i, "Elige el archivo"), PICK_FILE); }
+                catch (Exception e) { fileCb = null; return false; }
                 return true;
             }
         });
@@ -195,5 +215,18 @@ public class MainActivity extends Activity {
         while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
         in.close();
         return out.toString("UTF-8");
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == PICK_FILE) {
+            if (fileCb != null) {
+                Uri u = resultCode == RESULT_OK && data != null ? data.getData() : null;
+                fileCb.onReceiveValue(u != null ? new Uri[]{u} : null);
+                fileCb = null;
+            }
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
     }
 }

@@ -247,6 +247,37 @@ public class AlertJob extends JobService {
             }
         } catch (Exception e) { /* sin resumen hoy */ }
 
+        // 2b) Resumen semanal: el domingo a partir de las 18:00, una vez por semana.
+        try {
+            if (cfg.optBoolean("week", true) && now.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY && hour >= 18 && !today.equals(st.optString("wk")) && allowed(c)) {
+                double tot = 0, delta = 0; String best = null, worst = null; double bestCh = -1e9, worstCh = 1e9; int n = 0;
+                for (int i = 0; i < assets.length(); i++) {
+                    JSONObject a = assets.getJSONObject(i);
+                    double q = a.optDouble("q", 0), fx = a.optDouble("fx", 0); String sym = a.optString("sym");
+                    if (!(q > 0) || !(fx > 0) || sym.isEmpty()) continue;
+                    double[] w; try { w = week(sym); } catch (Exception e) { continue; }
+                    if (w == null) continue;
+                    double ch = w[0] / w[1] - 1; tot += q * fx * w[0]; delta += q * fx * (w[0] - w[1]); n++;
+                    String nm = a.optString("name", sym);
+                    if (ch > bestCh) { bestCh = ch; best = nm; } if (ch < worstCh) { worstCh = ch; worst = nm; }
+                }
+                if (n > 0) {
+                    double base = tot - delta, r = base > 0 ? delta / base : 0;
+                    List<String> lines = new ArrayList<>();
+                    lines.add("Tu cartera: " + (delta >= 0 ? "+" : "−") + fmt(Math.abs(delta)) + " € (" + pct(r) + ")");
+                    try { double[] wi = week("VWCE.DE"); if (wi != null) lines.add("FTSE All-World: " + pct(wi[0] / wi[1] - 1)); } catch (Exception e) {}
+                    if (best != null) lines.add("Mejor: " + best + " " + pct(bestCh));
+                    if (worst != null && !worst.equals(best)) lines.add("Peor: " + worst + " " + pct(worstCh));
+                    Calendar wk = (Calendar) now.clone(); wk.add(Calendar.DAY_OF_MONTH, 7); String lim = df.format(wk.getTime());
+                    if (evs != null) { int k = 0; for (int i = 0; i < evs.length() && k < 3; i++) { JSONObject e = evs.getJSONObject(i); String d = e.optString("date");
+                        if (d.compareTo(today) > 0 && d.compareTo(lim) <= 0) { lines.add("Próxima semana (" + d.substring(8) + "/" + d.substring(5, 7) + "): " + e.optString("title")); k++; } } }
+                    ensureChannel(c);
+                    notify(c, ("semana" + today).hashCode(), "Tu semana: " + (delta >= 0 ? "+" : "−") + fmt(Math.abs(delta)) + " € (" + pct(r) + ")", lines.size() > 1 ? lines.get(1) + " · " + (lines.size() > 2 ? lines.get(2) : "") : "Toca para ver tu cartera", null, lines);
+                    st.put("wk", today);
+                }
+            }
+        } catch (Exception e) { /* sin resumen semanal */ }
+
         // 3) Enviar, como mucho "max" al día. Si hay más de los que caben, se juntan en uno.
         out.sort((x, y) -> x.prio - y.prio);
         int max = cfg.optInt("max", 3), count = st.optInt("count", 0), left = Math.max(0, max - count);
@@ -338,6 +369,19 @@ public class AlertJob extends JobService {
             }
         }
         return new Object[]{px, prev, meta.optString("currency", "")};
+    }
+
+    /** [precio ahora, cierre de hace una semana] desde Yahoo. */
+    static double[] week(String sym) throws Exception {
+        JSONObject res = new JSONObject(get("https://query1.finance.yahoo.com/v8/finance/chart/" + java.net.URLEncoder.encode(sym, "UTF-8") + "?range=1mo&interval=1d"))
+                .getJSONObject("chart").getJSONArray("result").getJSONObject(0);
+        double px = res.getJSONObject("meta").optDouble("regularMarketPrice", Double.NaN);
+        JSONArray t = res.optJSONArray("timestamp");
+        JSONArray cl = res.getJSONObject("indicators").getJSONArray("quote").getJSONObject(0).optJSONArray("close");
+        if (Double.isNaN(px) || t == null || cl == null) return null;
+        long lim = System.currentTimeMillis() / 1000 - 7 * 86400; double ref = 0;
+        for (int i = 0; i < t.length(); i++) { if (t.getLong(i) <= lim && !cl.isNull(i)) ref = cl.getDouble(i); }
+        return ref > 0 ? new double[]{px, ref} : null;
     }
 
     static String get(String url) throws Exception {
