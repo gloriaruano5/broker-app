@@ -508,6 +508,10 @@
     if (!$('#ordCard')) return;
     const open = $('#ordForm') && $('#ordForm').open;
     box.innerHTML = ordersCardHtml(px); bindOrders(); if (open) $('#ordForm').open = true;
+    // También debajo de cada activo de la lista: la orden, su límite y cuánto le falta.
+    assets.forEach(a => { const el = $('#ol-' + a.id); if (!el) return; const L = orders().filter(o => o.sym === a.yahoo);
+      el.hidden = !L.length; el.innerHTML = L.map(o => { const p = px[o.id], g = p ? ordGap(o, p.eur) : null;
+        return `<span class="${g != null && g <= ORD_NEAR ? 'warn' : ''}">${o.side === 'venta' ? '🔴 Venta' : '🟢 Compra'} a ${num(o.lim, 2)} €${g == null ? '' : g <= 0 ? ' · llegó' : ` · falta ${pctS(g).replace(/^[+-]/, '')}`}</span>`; }).join('<br>'); });
   }
   function bindOrders() {
     const sel = $('#oA'); if (!sel) return;
@@ -547,8 +551,8 @@
         <div class="btns" style="margin-top:10px"><button class="btn sec" id="taxBtn">Renta y plusvalías</button><button class="btn sec" id="jBtn">Diario de decisiones</button></div>
         <button class="btn" id="oppBtn" style="width:100%;margin-top:8px">🎯 Oportunidades de compra de hoy</button></div>
       <div class="card" id="alertsCard"><h2>Avisos</h2><div id="alerts" class="muted small">Analizando tus activos…</div></div>
+      <div class="card"><h2>Tus activos</h2><div id="list"></div><div class="small muted" style="margin-top:6px">🟢/🔴 debajo de un activo: tienes una orden de compra o de venta abierta. <span class="sigb buy">💰</span> señal fuerte de compra · <span class="sigb sell">⚠️</span> señal fuerte de venta (en lugar del punto de color). El punto es el mismo resultado que ves en la ficha; mientras parpadea, aún se está analizando. Salen del análisis completo: gráfica, noticias, cuentas, analistas, directivos, grandes fondos y mercado. Orientativo.</div></div>
       <div class="card" id="ordCard"></div>
-      <div class="card"><h2>Tus activos</h2><div id="list"></div><div class="small muted" style="margin-top:6px"><span class="sigb buy">💰</span> señal fuerte de compra · <span class="sigb sell">⚠️</span> señal fuerte de venta (en lugar del punto de color). El punto es el mismo resultado que ves en la ficha; mientras parpadea, aún se está analizando. Salen del análisis completo: gráfica, noticias, cuentas, analistas, directivos, grandes fondos y mercado. Orientativo.</div></div>
       <div class="disclaimer">${DISCLAIMER}</div>`;
     $('#taxBtn').onclick = () => go('renta');
     $('#jBtn').onclick = () => go('diario');
@@ -557,7 +561,7 @@
     const list = $('#list');
     list.innerHTML = `<div class="phead"><span>Activo</span><span>Valor</span><span>Desde la compra</span></div>` + byValue(assets).map(a => `
       <div class="asset prow" data-id="${esc(a.id)}">
-        <div class="pname"><div class="name"><span class="dot" id="dot-${esc(a.id)}"></span><span class="sigb" id="sg-${esc(a.id)}" hidden></span><span class="nm">${esc(a.name)}</span></div><div class="sub" id="sub-${esc(a.id)}">${esc(a.type)} · ${esc(a.yahoo)}</div></div>
+        <div class="pname"><div class="name"><span class="dot" id="dot-${esc(a.id)}"></span><span class="sigb" id="sg-${esc(a.id)}" hidden></span><span class="nm">${esc(a.name)}</span></div><div class="sub" id="sub-${esc(a.id)}">${esc(a.type)} · ${esc(a.yahoo)}</div><div class="sub ordl" id="ol-${esc(a.id)}" hidden></div></div>
         <div class="val" id="px-${esc(a.id)}">…</div>
         <div class="chg" id="ch-${esc(a.id)}"></div>
       </div>`).join('');
