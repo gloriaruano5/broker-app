@@ -18,6 +18,7 @@ window.DEFAULT_ASSETS = [
   { id: 'copx', name: 'Copper Miners USD (Acc)', yahoo: 'COPX.L', alt: ['4COP.DE', '4COP.F', 'COPX.L'], type: 'ETF', news: 'mineras de cobre', themes: ['cobre', 'china'], isin: 'IE0003Z9E2Y3', resolveIsin: true, note: 'Global X Copper Miners UCITS ETF Acc. La cotización en euros se busca por su ISIN.' },
   { id: 'pdd', name: 'Pinduoduo (ADR)', yahoo: 'PDD', type: 'Acción', sec: 'PDD', news: 'PDD Holdings Temu', themes: ['china', 'aranceles'] },
   { id: 'googl', name: 'Alphabet (A)', yahoo: 'GOOGL', type: 'Acción', sec: 'GOOGL', news: 'Alphabet Google', themes: ['ia', 'regulacion'] },
+  { id: 'wst', name: 'West Pharmaceutical', yahoo: 'WST', type: 'Acción', sec: 'WST', news: 'West Pharmaceutical Services', themes: ['aranceles', 'fed'], isin: 'US9553061055', note: 'West Pharmaceutical Services (WST, NYSE, en dólares): envases y sistemas de inyección para medicamentos.' },
   { id: 'sp500', name: 'Core S&P 500 (Acc)', yahoo: 'SXR8.DE', type: 'ETF', news: 'S&P 500', themes: ['fed', 'aranceles'], isin: 'IE00B5BMR087', note: 'iShares Core S&P 500 UCITS ETF Acc (SXR8, Xetra, en euros)' },
   { id: 'japan', name: 'MSCI Core Japan JPY (Acc)', yahoo: 'LCUJ.DE', type: 'ETF', news: 'bolsa Japón Nikkei', themes: ['japon'], isin: 'LU1781541252', note: 'Amundi Core MSCI Japan UCITS ETF Acc (LCUJ, Xetra, en euros)' },
   { id: 'copper', name: 'Copper USD', yahoo: 'OD7C.DE', alt: ['OD7C.DE', 'OD7C.F', 'COPA.L', 'COPA.MI'], type: 'Materia prima', news: 'precio del cobre', themes: ['cobre', 'china'], isin: 'GB00B15KXQ89', note: 'WisdomTree Copper (OD7C, Xetra, en euros)' },
@@ -51,6 +52,7 @@ window.THEMES = {
 // Sector, país y divisa real de exposición de cada activo (para el reparto de la cartera).
 window.ASSET_META = {
   nvda: { sector: 'Tecnología / chips', country: 'EE. UU.', fx: 'USD' },
+  wst: { sector: 'Salud / farmacia', country: 'EE. UU.', fx: 'USD' },
   gold: { sector: 'Oro', country: 'Global', fx: 'USD' },
   vst: { sector: 'Energía eléctrica', country: 'EE. UU.', fx: 'USD' },
   water: { sector: 'Agua e industria', country: 'Global', fx: 'USD' },
