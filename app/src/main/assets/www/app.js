@@ -11,7 +11,7 @@
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* lleno: se ignora */ } }
   let assets = load('assets', null) || window.DEFAULT_ASSETS.map(a => Object.assign({ qty: 0, cost: 0 }, a));
   // Si la lista inicial se corrige (símbolos, ISIN), se actualiza en el móvil sin tocar cantidades ni operaciones.
-  const DEFAULTS_VERSION = 5;
+  const DEFAULTS_VERSION = 6; // 6: West Pharmaceutical
   if (load('defaultsVersion', 1) < DEFAULTS_VERSION) {
     assets.forEach(a => {
       const def = window.DEFAULT_ASSETS.find(d => d.id === a.id);
@@ -1912,8 +1912,12 @@
     $('#impBtn').onclick = () => { try { const j = JSON.parse($('#backup').value);
       if (j.pos && !j.assets) { // posiciones exactas del bróker: {"pos":{"id":[acciones, precio medio en €]}}
         let n = 0;
-        Object.entries(j.pos).forEach(([id, [q, avg]]) => { const a = assets.find(x => x.id === id); if (a) { a.qty = q; a.avgEur = avg; a.costEur = q * avg; a.cost = 0; a.ops = []; delete a.seed; a.seeded = j.date ? 'exacta ' + j.date : 'exacta'; n++; } });
-        persist(); clearCache(); toast(`Cargadas ${n} posiciones`); stack.length = 0; current = { name: 'cartera' }; render(); return;
+        const miss = [];
+        Object.entries(j.pos).forEach(([id, [q, avg]]) => { let a = assets.find(x => x.id === id);
+          // Si el activo está en la lista inicial pero aún no en el móvil, se añade al importar.
+          if (!a) { const d = window.DEFAULT_ASSETS.find(x => x.id === id); if (d) { a = Object.assign({ qty: 0, cost: 0 }, d); assets.push(a); } else miss.push(id); }
+          if (a) { a.qty = q; a.avgEur = avg; a.costEur = q * avg; a.cost = 0; a.ops = []; delete a.seed; a.seeded = j.date ? 'exacta ' + j.date : 'exacta'; n++; } });
+        persist(); clearCache(); toast(`Cargadas ${n} posiciones${miss.length ? ` (no se encontró: ${miss.join(', ')})` : ''}`); stack.length = 0; current = { name: 'cartera' }; render(); return;
       }
       if (j.plans && !j.assets) { // planes de inversión: {"plans":[["id", € al mes, día]], "date": "AAAA-MM-DD"}
         const since = j.date || isoDay(new Date());
