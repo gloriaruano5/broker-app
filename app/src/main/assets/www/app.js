@@ -321,9 +321,9 @@
   document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { stack.length = 0; current = { name: b.dataset.tab }; render(); });
   function render() {
     $('#backBtn').classList.toggle('hidden', !stack.length);
-    document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === (['detalle', 'editar', 'renta', 'diario', 'oportunidades'].includes(current.name) ? 'x' : current.name)));
+    document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === (['detalle', 'editar', 'renta', 'diario', 'oportunidades', 'planes'].includes(current.name) ? 'x' : current.name)));
     window.scrollTo(0, 0);
-    ({ cartera: renderPortfolio, detalle: renderDetail, mercado: renderMarket, ajustes: renderSettings, editar: renderEdit, riesgo: renderRisk, agenda: renderAgenda, renta: renderTax, diario: renderJournal, oportunidades: renderOpps })[current.name](current.arg);
+    ({ cartera: renderPortfolio, detalle: renderDetail, mercado: renderMarket, ajustes: renderSettings, editar: renderEdit, riesgo: renderRisk, agenda: renderAgenda, renta: renderTax, diario: renderJournal, oportunidades: renderOpps, planes: renderPlansView })[current.name](current.arg);
   }
 
   // ---------- Importar compras desde Trade Republic (CSV de «Exportar transacciones») ----------
@@ -548,13 +548,14 @@
     view.innerHTML = `
       <div class="card"><div class="muted small">Valor de la cartera</div>
         <div class="big" id="total">…</div><div id="totalPl" class="small"></div>
-        <div class="btns" style="margin-top:10px"><button class="btn sec" id="taxBtn">Renta y plusvalías</button><button class="btn sec" id="jBtn">Diario de decisiones</button></div>
+        <div class="btns" style="margin-top:10px"><button class="btn sec" id="plansBtn">📅 Mis planes</button><button class="btn sec" id="taxBtn">Renta y plusvalías</button><button class="btn sec" id="jBtn">Diario de decisiones</button></div>
         <button class="btn" id="oppBtn" style="width:100%;margin-top:8px">🎯 Oportunidades de compra de hoy</button></div>
       <div class="card" id="alertsCard"><h2>Avisos</h2><div id="alerts" class="muted small">Analizando tus activos…</div></div>
       <div class="card"><h2>Tus activos</h2><div id="list"></div><div class="small muted" style="margin-top:6px">🟢/🔴 debajo de un activo: tienes una orden de compra o de venta abierta. <span class="sigb buy">💰</span> señal fuerte de compra · <span class="sigb sell">⚠️</span> señal fuerte de venta (en lugar del punto de color). El punto es el mismo resultado que ves en la ficha; mientras parpadea, aún se está analizando. Salen del análisis completo: gráfica, noticias, cuentas, analistas, directivos, grandes fondos y mercado. Orientativo.</div></div>
       <div class="card" id="ordCard"></div>
       <div class="disclaimer">${DISCLAIMER}</div>`;
     $('#taxBtn').onclick = () => go('renta');
+    $('#plansBtn').onclick = () => go('planes');
     $('#jBtn').onclick = () => go('diario');
     $('#oppBtn').onclick = () => go('oportunidades');
     loadOrders().catch(() => {});
@@ -774,7 +775,12 @@
     const L = plans(), held = assets.filter(a => { try { return window.Portfolio.position(a).qty > 0; } catch (e) { return false; } });
     const why = r => CORE_IDS.includes(r.id) ? 'núcleo de la cartera (fondo mundial): se mantiene tu importe' : r.sig && r.sig.b === 'sell' ? `pausar: la app dice «${r.sig.label}»` : r.sig && r.sig.b === 'caut' && r.prop < r.now ? `menos: la app dice «${r.sig.label}»` : r.prop > r.now ? (r.cw > r.tw ? `recibe lo que dejan los que bajan (pesa ${num(r.cw * 100, 1)}%, objetivo ${num(r.tw * 100, 1)}%)` : `pesa ${num(r.cw * 100, 1)}%, objetivo ${num(r.tw * 100, 1)}%`) : r.prop < r.now ? (`ya pesa ${num(r.cw * 100, 1)}% (objetivo ${num(r.tw * 100, 1)}%)`) : 'igual';
     return `<h2>📅 Tus planes de inversión</h2>
-      ${L.length ? L.map((p, i) => `<div class="reason row small"><span class="grow"><b>${esc((assets.find(a => a.id === p.id) || {}).name || p.id)}</b>: ${eur(+p.eur)} el día ${p.day} de cada mes · próxima ${new Date(nextExec(p) + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "short" })}${p.done && p.done.length ? ` · ${p.done.length} ya sumada(s)` : ''}</span><button class="icon" data-pldel="${i}">✕</button></div>`).join('') : '<div class="small muted">Aún no has apuntado ninguno.</div>'}
+      <div class="small muted" style="margin-bottom:6px">Lo que tienes programado en Trade Republic. Si cambias un plan allí, cámbialo aquí: toca el importe o el día, y pulsa «Guardar cambios».</div>
+      ${L.length ? L.map((p, i) => `<div class="plan-row"><div class="row"><b class="grow">${esc((assets.find(a => a.id === p.id) || {}).name || p.id)}</b><button class="icon" data-pldel="${i}" title="Quitar">✕</button></div>
+        <div class="row" style="gap:8px;align-items:center"><input type="number" inputmode="decimal" min="1" step="5" data-pe="${i}" value="${+p.eur}" style="width:90px"><span>€ al mes, el</span>
+        <select data-pd="${i}" style="width:auto">${[...new Set([1, 2, 15, 16, +p.day])].sort((x, y) => x - y).map(d => `<option value="${d}" ${d === +p.day ? 'selected' : ''}>día ${d}</option>`).join('')}</select></div>
+        <div class="small muted">Próxima: ${new Date(nextExec(p) + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "long" })}${p.done && p.done.length ? ` · ${p.done.length} ya sumada(s) a tu posición` : ''}</div></div>`).join('')
+        + `<div class="row" style="margin-top:6px"><b class="grow">Total al mes</b><b>${eur(planTotal())}</b></div><div class="btns"><button class="btn" id="plSave">Guardar cambios</button></div>` : '<div class="small muted">Aún no has apuntado ninguno.</div>'}
       <details style="margin-top:6px"><summary style="color:var(--accent)">Añadir un plan</summary>
         <select id="plA">${held.concat(assets.filter(a => !held.includes(a))).map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select>
         <div class="row" style="gap:8px"><input id="plE" type="number" inputmode="decimal" min="1" step="5" placeholder="€ al mes"><select id="plD">${[1, 2, 15, 16].map(d => `<option value="${d}">Día ${d}</option>`).join('')}</select><button class="btn sec" id="plAdd" style="width:auto">Añadir</button></div></details>
@@ -791,8 +797,12 @@
     const box = $('#plansCard'); if (!box) return;
     box.innerHTML = plansCardHtml(null) + '<div class="small muted">Calculando importes propuestos…</div>';
     const pp = await planProposal(snaps).catch(() => null);
-    if (current.name !== 'riesgo' || !$('#plansCard')) return;
+    if (!['riesgo', 'planes'].includes(current.name) || !$('#plansCard')) return;
     box.innerHTML = plansCardHtml(pp, planProjection(snaps, pp));
+    if ($('#plSave')) $('#plSave').onclick = () => {
+      box.querySelectorAll('[data-pe]').forEach(inp => { const p = plans()[+inp.dataset.pe], v = +String(inp.value).replace(',', '.'); if (p && v > 0) p.eur = v; });
+      box.querySelectorAll('[data-pd]').forEach(sel => { const p = plans()[+sel.dataset.pd]; if (p) p.day = +sel.value; });
+      save('settings', settings); toast('Planes guardados'); loadPlans(snaps); };
     box.querySelectorAll('[data-pldel]').forEach(b => b.onclick = () => { plans().splice(+b.dataset.pldel, 1); save('settings', settings); loadPlans(snaps); });
     $('#plAdd').onclick = () => { const e = +$('#plE').value; if (!(e > 0)) { toast('Pon el importe al mes'); return; }
       plans().push({ id: $('#plA').value, eur: e, day: +$('#plD').value, since: isoDay(new Date()) }); save('settings', settings); loadPlans(snaps); };
@@ -1335,6 +1345,14 @@
   function bars(rows, fmt) {
     return rows.map(r => `<div style="margin:6px 0"><div class="row small"><span class="grow">${esc(r.k)}</span><b>${(r.w * 100).toFixed(1)}%</b>${fmt ? `<span class="muted" style="width:70px;text-align:right">${fmt(r.v)}</span>` : ''}</div>
       <div style="height:6px;background:var(--card2);border-radius:4px"><div style="height:6px;width:${(r.w * 100).toFixed(1)}%;background:var(--accent);border-radius:4px"></div></div></div>`).join('');
+  }
+  /** Pantalla propia para los planes de inversión (también están en Riesgo). */
+  async function renderPlansView() {
+    $('#title').textContent = 'Mis planes de inversión';
+    view.innerHTML = '<div class="card" id="plansCard"><div class="loading">Cargando…</div></div><div class="disclaimer">Orientativo, no es asesoramiento financiero.</div>';
+    const snaps = (await Promise.all(assets.map(a => snapshot(a).catch(() => null)))).filter(Boolean);
+    if (current.name !== 'planes') return;
+    loadPlans(snaps);
   }
   async function renderRisk() {
     $('#title').textContent = 'Reparto y riesgo';

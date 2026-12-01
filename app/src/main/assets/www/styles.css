@@ -179,3 +179,6 @@ label { font-size: 13px; color: var(--muted); }
 .ord-bar div.hit{background:var(--up)}
 
 .ordl{margin-top:2px;font-size:11px;line-height:1.35}
+
+.plan-row{padding:8px 0;border-bottom:1px solid var(--line)}
+.plan-row input,.plan-row select{margin:4px 0}
