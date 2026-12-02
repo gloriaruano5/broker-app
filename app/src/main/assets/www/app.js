@@ -1130,7 +1130,23 @@
   // Gráfica interactiva tipo plataforma de trading (velas, volumen, indicadores, zoom con dos dedos).
   const CANDLES = [['15m', '15 min', '5d', '15m', 140], ['1h', '1 hora', '1mo', '60m', 120], ['1d', '1 día', '5y', '1d', 120], ['1s', '1 semana', 'max', '1wk', 110], ['1me', '1 mes', 'max', '1mo', 400]];
   let chartHandle = null;
+  /** Caídas de más de un 20% desde un máximo: cuándo, cuánto y cuánto tardó en recuperarse. */
+  function crashesHtml(w, src) {
+    const t = w.t, c = w.c, out = []; let pk = c[0], pkT = t[0], tr = c[0], trT = t[0], inC = false;
+    for (let i = 1; i < c.length; i++) { const x = c[i]; if (!(x > 0)) continue;
+      if (x >= pk) { if (inC) { out.push({ pkT, trT, dd: tr / pk - 1, recT: t[i] }); inC = false; } pk = x; pkT = t[i]; tr = x; trT = t[i]; }
+      else { if (x < tr) { tr = x; trT = t[i]; } if (tr / pk - 1 <= -0.2) inC = true; } }
+    if (inC) out.push({ pkT, trT, dd: tr / pk - 1, recT: null });
+    if (!out.length) return `<div class="small muted" style="margin-top:8px">En todo su historial no ha tenido caídas de más de un 20%.</div>`;
+    const ym = s => new Date(s * 1000).toLocaleDateString('es-ES', { month: 'short', year: 'numeric' });
+    const yrs = (a, b) => { const y = (b - a) / (365.25 * 86400); return y < 1 ? Math.round(y * 12) + ' meses' : num(y, 1) + ' años'; };
+    return `<h3 style="margin-top:10px">Grandes caídas${src ? ` de ${esc(src)}` : ''}</h3>
+      <div class="small muted" style="margin-bottom:4px">Cada vez que cayó más de un 20% desde su máximo: cuánto cayó, cuánto duró la bajada y cuánto tardó en volver al máximo anterior.</div>
+      ${out.slice().reverse().map(e => `<div class="reason small"><b class="down">${pctS(e.dd)}</b> · ${ym(e.pkT)} → ${ym(e.trT)} (${yrs(e.pkT, e.trT)} bajando) · ${e.recT ? `recuperado en ${ym(e.recT)} (${yrs(e.trT, e.recT)} después)` : '<span class="warn">aún no ha recuperado el máximo</span>'}</div>`).join('')}
+      <div class="small muted">Con datos ${w.t.length > 2000 ? 'semanales' : 'semanales o mensuales'}: las caídas dentro de una misma semana pueden ser algo mayores. Que se recuperara antes no garantiza que vuelva a pasar.</div>`;
+  }
   async function tabChart(a, d, body) {
+    if (!a.index) { const df = (window.DEFAULT_ASSETS || []).find(x => x.id === a.id); if (df && df.index) { a.index = df.index; a.indexName = df.indexName; } }
     const prefs = Object.assign({ candle: '1d', type: 'velas', main: ['ma'], sub: 'kdj', vol: true }, load('chartPrefs', {}));
     const setP = ch => { Object.assign(prefs, ch); save('chartPrefs', prefs); tabChart(a, d, body); };
     const price = d.meta.price || d.c[d.c.length - 1];
@@ -1143,7 +1159,8 @@
     const chip = (attr, k, label, on) => `<button class="chip ${on ? 'on' : ''}" data-${attr}="${k}">${label}</button>`;
     body.innerHTML = `<div class="card pc-card">
       <div class="pc-top">${CANDLES.map(([k, l]) => chip('cd', k, l, prefs.candle === k)).join('')}
-        <span class="pc-sep"></span>${chip('ty', prefs.type === 'velas' ? 'linea' : 'velas', prefs.type === 'velas' ? 'Velas' : 'Línea', true)}<button class="chip" id="pcFit">Ver todo</button></div>
+        <span class="pc-sep"></span>${chip('ty', prefs.type === 'velas' ? 'linea' : 'velas', prefs.type === 'velas' ? 'Velas' : 'Línea', true)}<button class="chip" id="pcFit">Ver todo</button>
+        <button class="chip ${prefs.all ? 'on' : ''}" id="pcAll">📜 Todo el historial</button></div>
       <div id="pcRoot"><div class="muted" style="padding:20px">Cargando gráfica…</div></div>
       <div class="pc-ind">${window.ProChart.MAIN.map(([k, l]) => chip('mi', k, l, prefs.main.includes(k))).join('')}<span class="pc-sep"></span>${chip('vo', 'vol', 'VOL', prefs.vol)}${window.ProChart.SUB.filter(x => x[0] !== 'vol').map(([k, l]) => chip('si', k, l, prefs.sub === k)).join('')}</div>
       <div class="perf">${perf}</div>
@@ -1174,25 +1191,35 @@
     body.querySelectorAll('[data-mi]').forEach(b => b.onclick = () => { const k = b.dataset.mi; setP({ main: prefs.main.includes(k) ? prefs.main.filter(x => x !== k) : prefs.main.concat(k) }); });
     body.querySelectorAll('[data-vo]').forEach(b => b.onclick = () => setP({ vol: !prefs.vol }));
     body.querySelectorAll('[data-si]').forEach(b => b.onclick = () => setP({ sub: prefs.sub === b.dataset.si ? '' : b.dataset.si }));
+    $('#pcAll').onclick = () => setP(prefs.all ? { all: false } : { all: true, candle: prefs.candle === '1me' ? '1me' : '1s' });
     const cd = CANDLES.find(x => x[0] === prefs.candle) || CANDLES[2];
-    let data;
-    try { data = await yahoo(a.yahoo, cd[2], cd[3]); }
-    catch (e) { data = cd[3] === '1d' ? d : null; }
+    let data, idxUsed = null;
+    // «Todo el historial»: si es un fondo que sigue un índice, se muestra el índice desde su origen (el fondo es más reciente).
+    if (prefs.all && a.index) for (const sym of a.index) {
+      const x = await yahoo(sym, 'max', cd[3] === '1mo' ? '1mo' : '1wk').catch(() => null);
+      if (x && x.c && x.c.length > 24) { data = x; idxUsed = sym; break; }
+    }
+    if (!data) { try { data = await yahoo(a.yahoo, prefs.all ? 'max' : cd[2], prefs.all ? (cd[3] === '1mo' ? '1mo' : '1wk') : cd[3]); }
+      catch (e) { data = cd[3] === '1d' ? d : null; } }
     if (!data || !data.c || data.c.length < 2) { $('#pcRoot').innerHTML = '<div class="muted" style="padding:20px">No hay datos para este intervalo. Prueba otro.</div>'; return; }
     if (!data.o) data = { ...data, o: data.c, h: data.c, l: data.c, v: data.c.map(() => 0) }; // datos antiguos sin velas
     if (chartHandle) { try { chartHandle.destroy(); } catch (e) {} chartHandle = null; }
     const root = $('#pcRoot');
     const pos = window.Portfolio.position(a);
-    chartHandle = window.ProChart.render(root, data, { intraday: /m$/.test(cd[3]), cost: pos.avg > 0 ? pos.avg : null, currency: data.meta && data.meta.currency, prefs, visible: cd[4] });
+    chartHandle = window.ProChart.render(root, data, { intraday: !prefs.all && /m$/.test(cd[3]), cost: pos.avg > 0 && !idxUsed ? pos.avg : null, currency: data.meta && data.meta.currency, prefs, visible: prefs.all ? data.c.length : cd[4] });
+    if (prefs.all) root.insertAdjacentHTML('afterbegin', `<div class="small" style="margin:4px 0">${idxUsed ? `📜 Mostrando <b>${esc(a.indexName || idxUsed)}</b> desde ${new Date(data.t[0] * 1000).getFullYear()}: este fondo cotiza desde hace menos, pero sigue a ese índice, así que se ven todas sus crisis. Precio del índice, no del fondo.` : `📜 Todo el historial que hay de este activo, desde ${new Date(data.t[0] * 1000).getFullYear()}.`}</div>`);
     $('#pcFit').onclick = () => chartHandle && chartHandle.fit();
     if (!data.v.some(x => x > 0)) root.insertAdjacentHTML('beforeend', '<div class="small muted" style="margin-top:4px">Este activo no publica volumen en este intervalo.</div>');
-    const w = cd[3] === '1wk' || cd[3] === '1mo' ? data : await yahoo(a.yahoo, 'max', '1wk').catch(() => null);
+    const w = (cd[3] === '1wk' || cd[3] === '1mo') && !idxUsed ? data : await yahoo(a.yahoo, 'max', '1wk').catch(() => null);
+    // Grandes caídas (más de un 20%) en todo el historial: del índice si lo hay, si no del propio activo.
+    const crashData = idxUsed ? data : (a.index ? await (async () => { for (const sym of a.index) { const x = await yahoo(sym, 'max', '1wk').catch(() => null); if (x && x.c && x.c.length > 24) return Object.assign(x, { _idx: sym }); } return null; })() : null) || w;
+    const crashHtml = crashData && crashData.c && crashData.c.length > 24 ? crashesHtml(crashData, crashData === w ? null : (a.indexName || crashData._idx || idxUsed)) : '';
     if (w && w.c.length) {
       const first = w.c[0], last = price;
       $('#histCard').innerHTML = `<h2>Historial completo</h2><div class="kv">
         <div><span>Desde</span><b>${dateS(w.t[0])}</b></div><div><span>Variación</span><b class="${cls(last / first - 1)}">${pctS(last / first - 1)}</b></div>
         <div><span>Máximo</span><b>${num(Math.max(...(w.h || w.c)))}</b></div><div><span>Mínimo</span><b>${num(Math.min(...(w.l || w.c)))}</b></div></div>
-        <div class="small muted" style="margin-top:6px">Elige «1 semana» o «1 mes» y pulsa «Ver todo» para ver todo el historial desde que hay datos en Yahoo Finance.</div>`;
+        <div class="small muted" style="margin-top:6px">Pulsa «📜 Todo el historial» arriba para ver la gráfica completa${a.index ? ', con el índice que sigue desde su origen' : ''}.</div>${crashHtml}`;
     }
   }
 
