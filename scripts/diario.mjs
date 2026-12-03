@@ -2,7 +2,7 @@
 // no se pueden comprobar con el pasado (tono de las noticias, miedo y codicia, directivos, grandes fondos).
 // Dentro de unos meses permitirá medir si esos datos ayudan de verdad. Solo datos públicos de mercado.
 import fs from 'node:fs';
-import { DEFAULT_ASSETS, A, yahooSession, history, news, fearGreed, get } from './lib.mjs';
+import { DEFAULT_ASSETS, A, ctx, yahooSession, history, news, fearGreed, get } from './lib.mjs';
 const NH = { Accept: 'application/json', Origin: 'https://www.nasdaq.com', Referer: 'https://www.nasdaq.com/' };
 const nint = v => v == null ? null : +String(v).replace(/[^0-9.\-]/g, '') || 0;
 // Datos anticipadores: revisiones de analistas, recomendación media y posiciones cortas (Nasdaq); MVRV (Coin Metrics).
@@ -24,6 +24,10 @@ const today = new Date().toISOString().slice(0, 10);
 const sec = (() => { try { return JSON.parse(fs.readFileSync(new URL('../data/sec.json', import.meta.url), 'utf8')); } catch (e) { return null; } })();
 await yahooSession();
 const fg = await fearGreed();
+// Mercado general (S&P 500 para bolsa, Bitcoin para cripto), como en la app: cambia la confianza de la señal.
+const regimeOf = async id => { const ref = DEFAULT_ASSETS.find(x => x.id === id); if (!ref) return null; const h = await history(ref).catch(() => null);
+  const r = h && !h.err ? A.regimeOf(h) : null; return r ? { r, ref: id === 'btc' ? 'Bitcoin' : 'S&P 500' } : null; };
+const regimes = { s: await regimeOf('sp500'), c: await regimeOf('btc') };
 const row = { date: today, fg: { stocks: fg.stocks ? Math.round(fg.stocks.score) : null, crypto: fg.crypto ? fg.crypto.score : null }, assets: {} };
 const r2 = x => x == null || !isFinite(x) ? null : Math.round(x * 100) / 100;
 const lines = [`Diario ${today} · miedo y codicia bolsa ${row.fg.stocks ?? '–'}, cripto ${row.fg.crypto ?? '–'}`];
@@ -47,7 +51,9 @@ for (const a of DEFAULT_ASSETS) {
   if (!h.err && h.c.length > 30) {
     const k = Math.max(0, h.c.length - 400), d = { t: h.t.slice(k), c: h.c.slice(k) };
     const fgA = a.type === 'Cripto' ? fg.crypto : fg.stocks;
-    const tech = A.evaluate(d), full = A.evaluate(d, { leading: ld, news: n, fearGreed: fgA, insiders: s && s.insiders, filings: s && s.filings, funds });
+    // Mismo análisis completo que la app: también valoración con las cuentas de la SEC, mercado y avisos de OPA.
+    let valuation; if (a.type === 'Acción') { try { valuation = s && s.ttm && s.ttm.eps ? ctx.window.Portfolio.valuation(h.c[h.c.length - 1], s, h) || null : null; } catch (e) { valuation = null; } }
+    const tech = A.evaluate(d), full = A.evaluate(d, { leading: ld, news: n, fearGreed: fgA, insiders: s && s.insiders, filings: s && s.filings, funds, valuation, regime: regimes[a.type === 'Cripto' ? 'c' : 's'], name: a.name, dealFiling: s ? A.dealFiling(s.filings) : null, rules: a.rules });
     Object.assign(out, { px: h.c[h.c.length - 1], pxDate: new Date(h.t[h.t.length - 1] * 1000).toISOString().slice(0, 10), src: h.src.split(' ')[0] + (h.src.includes('equivalente') ? ' ' + h.src.split(' ')[1] : ''), tech: r2(tech.score), score: r2(full.score), b: A.bucketOf(full.score), conf: full.confidence.level });
   } else out.err = h.err || 'historial corto';
   row.assets[a.id] = out;

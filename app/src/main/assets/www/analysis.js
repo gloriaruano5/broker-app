@@ -269,6 +269,7 @@
         else if (ld.revDown >= 2 * Math.max(1, ld.revUp)) add(-0.25, `Los analistas han bajado sus previsiones de beneficio en las últimas 4 semanas (${ld.revDown} bajan, ${ld.revUp} suben). Dato aún no comprobado con su historial.`);
         else reasons.push({ pts: 0, kind: 'y', text: `Revisiones de previsiones equilibradas en 4 semanas (${ld.revUp} suben, ${ld.revDown} bajan).` });
       }
+      if (ld.rating) reasons.push({ pts: 0, kind: /Buy/.test(ld.rating) ? 'g' : /Sell/.test(ld.rating) ? 'r' : 'y', text: `Recomendación media de los analistas: ${({ Buy: 'comprar', 'Strong Buy': 'compra fuerte', Hold: 'mantener', Sell: 'vender', 'Strong Sell': 'venta fuerte' })[ld.rating] || ld.rating} (suelen ser optimistas; dato informativo, no suma a la señal).` });
       if (ld.short && ld.short.dtc != null) {
         const ch = ld.short.prev ? ld.short.interest / ld.short.prev - 1 : null;
         reasons.push({ pts: 0, kind: ld.short.dtc > 5 ? 'r' : 'y', text: `Posiciones cortas (apuestas a la baja): ${ld.short.dtc.toFixed(1).replace('.', ',')} días de volumen para cerrarlas${ch != null ? `, ${ch >= 0 ? 'suben' : 'bajan'} un ${pct(Math.abs(ch))} en dos semanas` : ''}. ${ld.short.dtc > 5 ? 'Muchas: hay inversores que esperan caídas, aunque también puede provocar subidas bruscas si se cierran.' : 'Nivel normal.'}` });
@@ -345,7 +346,7 @@
     reasons.filter(r => r.pts < 0).sort((a, b) => a.pts - b.pts).slice(0, 3).forEach(r => sc.risks.push(r.text.split(/\. /)[0].replace(/\.$/, '')));
     // Posición en la barra de -1 (vender) a +1 (comprar).
     const bar = Math.max(-1, Math.min(1, score / 4));
-    return { score, label, kind, reasons, alerts, metrics: m, news: ns, confidence, why, whyList, scenario: sc, bar, deal, pinned: pin, cats: [...cats] };
+    return { score, label, kind, reasons, alerts, metrics: m, news: ns, confidence, why, whyList, top: topR, scenario: sc, bar, deal, pinned: pin, cats: [...cats] };
   }
 
   function pct(x) { return (x * 100).toFixed(0) + '%'; }
