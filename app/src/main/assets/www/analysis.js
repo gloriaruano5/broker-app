@@ -142,10 +142,13 @@
     let lastCat = null; const addCat = cats.add.bind(cats); cats.add = c => { lastCat = c; return addCat(c); };
     const add = (pts, text, kind) => { score += pts; reasons.push({ pts, text, kind: kind || (pts > 0 ? 'g' : pts < 0 ? 'r' : 'y'), cat: lastCat }); };
 
+    // Valor de las medias entre paréntesis (formato español), para saber qué precio hay que mirar.
+    const cur = (daily.meta && daily.meta.currency) || '', sym = { EUR: ' €', USD: ' $', GBP: ' £', GBp: ' p', JPY: ' ¥' }[cur] || (cur ? ' ' + cur : '');
+    const lv = v => v == null ? '' : ` (${(v >= 100 ? v.toFixed(0) : v.toFixed(2)).replace('.', ',')}${sym})`;
     if (m.sma200) {
       cats.add('tendencia');
-      if (last > m.sma200) add(1, 'El precio está por encima de su media de 200 días: la tendencia de fondo es alcista.');
-      else add(-1, 'El precio está por debajo de su media de 200 días: la tendencia de fondo es bajista.');
+      if (last > m.sma200) add(1, `El precio (${(last >= 100 ? last.toFixed(0) : last.toFixed(2)).replace('.', ',')}${sym}) está por encima de su media de 200 días${lv(m.sma200)}: la tendencia de fondo es alcista.`);
+      else add(-1, `El precio (${(last >= 100 ? last.toFixed(0) : last.toFixed(2)).replace('.', ',')}${sym}) está por debajo de su media de 200 días${lv(m.sma200)}: la tendencia de fondo es bajista.`);
       // Pesos revisados con la prueba histórica de noviembre de 2026 (19 activos, 2016-2026, dos periodos por separado):
       // estar muy por encima de la media NO anticipó peores resultados; estar muy por debajo sí.
       const dist = last / m.sma200 - 1;
@@ -162,8 +165,8 @@
         if (before <= 0 && now > 0) { alerts.push({ kind: 'g', text: 'Cruce dorado reciente: la media de 50 días ha superado a la de 200.' }); break; }
         if (before >= 0 && now < 0) { alerts.push({ kind: 'r', text: 'Cruce de la muerte reciente: la media de 50 días ha caído por debajo de la de 200.' }); break; }
       }
-      if (m.sma50 > m.sma200) add(0.5, 'La media de 50 días está por encima de la de 200 (impulso positivo).');
-      else add(-0.5, 'La media de 50 días está por debajo de la de 200 (impulso negativo).');
+      if (m.sma50 > m.sma200) add(0.5, `La media de 50 días${lv(m.sma50)} está por encima de la de 200${lv(m.sma200)}: impulso positivo.`);
+      else add(-0.5, `La media de 50 días${lv(m.sma50)} está por debajo de la de 200${lv(m.sma200)}: impulso negativo.`);
     }
     if (m.rsi != null) {
       cats.add('rsi');
@@ -328,7 +331,7 @@
     // Escenario más probable a corto plazo según tendencia, impulso y sobrecompra/sobreventa.
     const sc = { risks: [], watch: [] };
     const up = m.sma200 ? last > m.sma200 : (m.ch3m || 0) > 0;
-    const f = v => v == null ? '–' : v >= 100 ? v.toFixed(0) : v.toFixed(2);
+    const f = v => v == null ? '–' : (v >= 100 ? v.toFixed(0) : v.toFixed(2)).replace('.', ',') + sym;
     if (up && m.rsi != null && m.rsi >= 70) sc.text = `Tendencia alcista con mucho impulso: en situaciones así, históricamente solía seguir subiendo en los meses siguientes, pero con sacudidas fuertes. Si compras, mejor por partes y no todo de golpe.`;
     else if (up && (m.ch1m || 0) < -0.08) sc.text = `Corrección dentro de una tendencia alcista: si aguanta por encima de la media de 200 días (${f(m.sma200)}), suele ser zona de oportunidad; si la pierde, la caída puede alargarse.`;
     else if (up) sc.text = `Tendencia alcista sana: lo más probable es que continúe, con altibajos normales. Riesgo principal: noticias o datos que rompan el impulso.`;

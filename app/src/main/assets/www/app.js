@@ -1014,6 +1014,48 @@
         ${target ? `<div class="small" style="margin-top:6px">Precio objetivo medio de los analistas a 12 meses: <b>${num(target * fxR, 2)} ${curR}</b> (${pctS(target / last - 1)}).</div>` : ''}
         <div class="small muted" style="margin-top:8px">Es la estadística de su propio pasado, no una predicción: un suceso nuevo (resultados, aranceles, una crisis) puede sacarlo del rango. La marca blanca es el precio de hoy.</div></div>`;
   }
+  /**
+   * «En la práctica»: lo que la orientación significa para ti, en 2-3 líneas, para entenderlo de un vistazo.
+   * Usa solo lo que ya calcula la app: el tramo de la barra, la confianza, tu plan mensual, la media de 200 días
+   * (la señal de cambio de tendencia que usa la orientación) y el historial de situaciones parecidas.
+   * Si el historial y la barra apuntan a lados distintos, lo dice y explica por qué no es una contradicción.
+   */
+  function practiceHtml(a, ev, odds, sc, last, ccy) {
+    const b = A.bucketOf(ev.score), low = ev.confidence.level === 'Baja';
+    const plan = assets.includes(a) ? plans().find(p => p.id === a.id) : null;
+    let held = false; try { held = window.Portfolio.position(a).qty > 0; } catch (e) {}
+    const core = plan && CORE_IDS.includes(plan.id);
+    const lines = [];
+    const extra = { buy: 'buen momento según las señales; mejor en 2-3 compras que de golpe.', acc: 'se puede, poco a poco.',
+      hold: 'sin prisa: no hay ventaja clara ni para comprar más ni para vender.', caut: 'esperar. No hay prisa por comprar más mientras la tendencia no acompañe.',
+      sell: 'no. Si lo tienes, valora reducir o proteger ganancias.' }[b];
+    if (plan) {
+      const pl = b === 'sell' ? 'valora pausarlo mientras dure la señal.'
+        : b === 'caut' && !core ? 'seguir. Comprar cada mes reparte el riesgo; la propuesta de «Riesgo» lo bajaría a la mitad mientras dure la precaución.'
+        : 'seguir como está.';
+      lines.push(`<b>Tu plan de ${num(+plan.eur, 0)} € al mes:</b> ${pl}`);
+    } else if (held && (b === 'caut' || b === 'hold')) lines.push('<b>Lo que ya tienes:</b> mantener; no hace falta vender.');
+    lines.push(`<b>Comprar de más ahora:</b> ${extra}`);
+    const s2 = sc.levels && sc.levels.sma200, cur = ccy === 'EUR' ? '€' : esc(ccy);
+    if (s2 && last && (b === 'caut' || b === 'sell' || b === 'hold') && last < s2)
+      lines.push(`<b>Qué lo cambiaría:</b> que vuelva por encima de ${num(s2)} ${cur} (media de 200 días, ${pctS(s2 / last - 1)} desde hoy). Entonces la tendencia pasaría a alcista.`);
+    else if (s2 && last && (b === 'buy' || b === 'acc' || b === 'hold') && last > s2)
+      lines.push(`<b>Qué lo cambiaría:</b> que caiga por debajo de ${num(s2)} ${cur} (media de 200 días, ${pctS(s2 / last - 1)} desde hoy). Entonces la tendencia pasaría a bajista.`);
+    // Barra e historial en lados distintos: se explica en vez de dejar la duda.
+    let clash = '';
+    if (odds && odds.upPct != null && odds.n >= 6) {
+      const up = Math.round(odds.upPct * 100);
+      if ((b === 'caut' || b === 'sell') && odds.upPct >= 0.6)
+        clash = `No es una contradicción con el «subió ${up}%» de más abajo. La barra mira las señales de hoy${s2 && last < s2 ? ' (la tendencia sigue bajista)' : ''}; el historial dice que en ${odds.n} situaciones parecidas, a 3 meses solía estar algo más arriba (lo típico ${pctS(odds.median)}). Por eso la confianza es ${low ? 'baja' : ev.confidence.level.toLowerCase()}: «Precaución» aquí quiere decir «no hay prisa por comprar», no «va a bajar».`;
+      else if ((b === 'buy' || b === 'acc') && odds.upPct <= 0.4)
+        clash = `Ojo: en ${odds.n} situaciones parecidas, a 3 meses solo subió el ${up}% de las veces (lo típico ${pctS(odds.median)}). La barra mira las señales de hoy y el historial pide prudencia: mejor comprar poco a poco.`;
+    }
+    const tone = b === 'buy' || b === 'acc' ? 'g' : b === 'hold' ? 'y' : 'r';
+    return `<div class="signal ${tone}" style="margin:10px 0 0"><div class="small muted" style="margin-bottom:4px">👉 En la práctica${low ? ' (con confianza baja, tómalo con calma)' : ''}</div>
+      ${lines.map(x => `<div class="small" style="margin-top:3px">${x}</div>`).join('')}
+      ${clash ? `<div class="small" style="margin-top:8px;padding-top:6px;border-top:1px dashed var(--line)">🤔 ${clash}</div>` : ''}
+      <div class="small muted" style="margin-top:6px">Orientativo, no es asesoramiento.</div></div>`;
+  }
   async function tabAnalysis(a, d, body) {
     const extra = await gatherExtra(a, d);
     const ev = A.evaluate(d, extra);
@@ -1065,6 +1107,7 @@
         <div style="position:relative;height:16px;border-radius:999px;margin:14px 0 4px;background:linear-gradient(90deg,#ef4444 0%,#ef4444 12%,#f97316 30%,#f59e0b 50%,#84cc16 70%,#22c55e 88%,#22c55e 100%)">
           <div style="position:absolute;top:-6px;left:calc(${pos.toFixed(1)}% - 4px);width:8px;height:28px;border-radius:4px;background:#fff;box-shadow:0 0 0 2px #0b1220"></div></div>
         <div class="small muted" style="display:grid;grid-template-columns:repeat(5,1fr);text-align:center">${[['sell', 'Reducir'], ['caut', 'Precaución'], ['hold', 'Mantener'], ['acc', 'Acumular'], ['buy', 'Comprar']].map(([k, l]) => `<span style="${A.bucketOf(ev.score) === k ? 'font-weight:700;color:var(--text)' : ''}">${l}</span>`).join('')}</div>
+        ${practiceHtml(a, ev, odds, sc, m.last, ccy)}
         <div class="small" style="margin-top:10px">Confianza: <b>${'●'.repeat(dots)}${'○'.repeat(3 - dots)} ${ev.confidence.level.toLowerCase()}</b> · ${esc(ev.confidence.text)}</div>
         ${ev.whyList && ev.whyList.length ? `<div class="small" style="margin-top:6px"><b>Lo que más pesa:</b>${ev.whyList.map(x => `<div class="${x.pro ? 'up' : 'down'}" style="margin-top:3px">${x.pro ? '✓ A favor' : '✗ En contra'}: <span style="color:var(--text)">${esc(x.text)}</span></div>`).join('')}</div>` : ''}
         ${beforeHtml(ahead, A.bucketOf(ev.score))}</div>
