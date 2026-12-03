@@ -1037,6 +1037,7 @@
         : 'seguir como está.';
       lines.push(`<b>Tu plan de ${num(+plan.eur, 0)} € al mes:</b> ${pl}`);
     } else if (held && (b === 'caut' || b === 'hold')) lines.push('<b>Lo que ya tienes:</b> mantener; no hace falta vender.');
+    if (held && (b === 'caut' || b === 'sell')) lines.push(`<b>Si te preocupa una caída:</b> pon un precio de salida (stop) en «Mi posición» o un aviso aquí, en vez de vender todo de golpe.`);
     lines.push(`<b>Comprar de más ahora:</b> ${extra}`);
     const s2 = sc.levels && sc.levels.sma200 ? sc.levels.sma200 * fx : null; last = last * fx; cur = esc(cur);
     if (s2 && last && (b === 'caut' || b === 'sell' || b === 'hold') && last < s2)
@@ -1056,6 +1057,7 @@
     return `<div class="signal ${tone}" style="margin:10px 0 0"><div class="small muted" style="margin-bottom:4px">👉 En la práctica${low ? ' (con confianza baja, tómalo con calma)' : ''}</div>
       ${lines.map(x => `<div class="small" style="margin-top:3px">${x}</div>`).join('')}
       ${clash ? `<div class="small" style="margin-top:8px;padding-top:6px;border-top:1px dashed var(--line)">🤔 ${clash}</div>` : ''}
+      ${held && (b === 'caut' || b === 'sell') && fx > 0 && cur === '€' ? paHtml({ sym: a.yahoo, name: a.name, id: a.id, pxEur: last, fx, limit: 0 }) : ''}
       <div class="small muted" style="margin-top:6px">Orientativo, no es asesoramiento.</div></div>`;
   }
   async function tabAnalysis(a, d, body) {
@@ -1170,6 +1172,7 @@
         <div><span>Volatilidad anual</span><b>${m.vol == null ? '–' : num(m.vol * 100, 0) + '%'}</b></div>
       </div></div>
       <div class="disclaimer">${DISCLAIMER} La orientación suma tendencia, RSI, distancia a las medias, valoración, tono de las noticias, miedo y codicia, compras de directivos y grandes fondos. La confianza baja cuando faltan datos o las señales se contradicen.</div>`;
+    bindPa(body);
   }
 
   // Gráfica interactiva tipo plataforma de trading (velas, volumen, indicadores, zoom con dos dedos).
@@ -2075,7 +2078,6 @@
     const balance = rows.filter(r => !r.ev.deal && r.b !== 'caut' && r.b !== 'sell' && r.diff > 0.005).sort((x, y) => y.diff - x.diff || y.ev.score - x.ev.score).slice(0, 5);
     const asSig = r => ({ ev: r.ev, extra: r.extra, deep: true, ownId: r.a.id, w: { name: r.a.name, yahoo: r.a.yahoo, tag: 'En tu cartera' }, score: r.ev.score, label: r.ev.label, kind: r.ev.kind, b: r.b, pxEur: r.pxEur, limit: r.limit, y1: A.changeSince(r.sn.d.t, r.sn.d.c, 365), hist: histText(r.bt, r.b), bt: r.bt, sdD: r.sdD, fx: r.sn.fx });
     const clear = [...rows.filter(r => !r.ev.deal && (r.b === 'buy' || r.b === 'acc')).map(asSig), ...outside].sort((x, y) => riskAdj(y) - riskAdj(x)).slice(0, 10);
-    const sells = rows.filter(r => r.sn.pos.qty > 0 && (r.b === 'caut' || r.b === 'sell')).sort((x, y) => x.ev.score - y.ev.score);
     const heavy = rows.filter(r => r.g && r.g.out && r.diff < 0 && r.b !== 'caut' && r.b !== 'sell');
     const monthly = +settings.monthly || planTotal() || 0;
     const card = (r, i) => {
@@ -2155,34 +2157,17 @@
     })();
     const fcc = await fcCheck().catch(() => null);
     if (current.name !== 'oportunidades') return;
-    const sellCard = r => {
-      const pl = r.sn.plEur;
-      return `<div class="opp" data-open="${esc(r.a.id)}"><div class="row"><b class="grow" style="font-size:16px">${esc(r.a.name)}</b><span class="dot ${r.ev.kind}"></span></div>
-        <div class="kv" style="margin-top:8px"><div><span>${r.b === 'sell' ? 'Fuerza de la señal de reducir' : 'Fuerza de la precaución'}</span><b class="down">${strength(r.ev.score)}</b></div><div><span>Precio ahora</span><b>${num(r.pxEur, 2)} €</b></div>
-        ${pl != null ? `<div><span>Ganas o pierdes</span><b class="${cls(pl)}">${pl >= 0 ? '+' : ''}${eur(pl)}</b></div>` : ''}<div><span>Pesa en tu cartera</span><b>${r.g ? num(r.g.cw * 100, 1) + '%' : '–'}</b></div></div>
-        <div class="small" style="margin-top:6px">${(() => { const pl0 = plans().find(p => p.id === r.a.id);
-          const planTxt = !pl0 ? '' : r.b === 'sell' ? ` <b>Tu plan de ${num(+pl0.eur, 0)} € al mes:</b> valora pausarlo mientras dure la señal.`
-            : ` <b>Tu plan de ${num(+pl0.eur, 0)} € al mes:</b> puede seguir; comprar cada mes reparte el riesgo${CORE_IDS.includes(pl0.id) ? '' : ' (la propuesta de «Riesgo» lo bajaría a la mitad mientras dure la precaución)'}.`;
-          return r.b === 'sell' ? `La app dice «${esc(r.ev.label)}». Plantéate vender una parte o poner un precio de salida (stop) en «Mi posición».${planTxt}`
-            : `<b>No es una oportunidad de compra:</b> la app dice «${esc(r.ev.label)}». No compres de más por ahora, pero tampoco hace falta vender.${planTxt} Si te preocupa, pon un precio de salida (stop) en «Mi posición».`; })()}</div>
-        ${paHtml({ sym: r.a.yahoo, name: r.a.name, id: r.a.id, pxEur: r.pxEur, fx: r.sn.fx, limit: 0 })}
-        ${factorsHtml(r.ev, r.extra)}
-        <div class="small muted" style="margin-top:4px">${histText(r.bt, r.b)}${pl != null && r.b === 'sell' ? (pl > 0 ? ' Si vendes, pagarás impuestos por la ganancia.' : ' Si vendes con pérdidas, puedes restarlas de tus ganancias del año (ojo con la regla de los 2 meses si vuelves a comprar).') : ''}</div></div>`;
-    };
     view.innerHTML = `${soon.length ? `<div class="card signal y"><b>⚠️ Esta semana: ${soon.map(e => `${esc(e.title)} (${new Date(e.date + 'T12:00:00').toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric' })})`).join(' · ')}</b><div class="small" style="margin-top:4px">Si vas a comprar, plantéate esperar a conocer el resultado: evita entrar justo antes de un salto. Más detalle en la Agenda.</div></div>` : ''}
       ${topChart}
       ${topChart ? `<div class="card"><h2>📏 ¿Cuánto acierta la previsión?</h2>${fcCheckHtml(fcc)}</div>` : ''}
       <div class="card small muted">🔔 Con «Avísame…» te llega una notificación cuando el precio llegue a la entrada recomendada o si cae fuerte. Los gestionas en Ajustes &gt; Notificaciones.</div>
       <div class="card"><h2>⚖️ Para equilibrar tu cartera</h2><div class="small" style="margin-bottom:4px">👆 Toca cualquier activo para ver su gráfica.</div>
         <div class="small muted" style="margin-bottom:6px">Activos tuyos que se han quedado por debajo del reparto propuesto. Completar el reparto con dinero nuevo es lo que mejor ha funcionado en la prueba histórica, aunque la señal no sea de compra clara. El precio de entrada es una bajada normal de una semana: se alcanza más o menos la mitad de las veces.</div>
-        ${balance.length ? balance.map(card).join('') : '<div class="muted small">Tu cartera está cerca del reparto propuesto: no hace falta equilibrar.</div>'}</div>
+        ${balance.length ? balance.map(card).join('') : '<div class="muted small">Tu cartera está cerca del reparto propuesto: no hace falta equilibrar.</div>'}
+        ${heavy.length ? `<div class="small" style="margin-top:8px"><b>Pesan de más</b> (señal normal, pero por encima del reparto): ${heavy.map(r => `${esc(r.a.name)} ${num(r.g.cw * 100, 1)}% (propuesto ${num(r.g.tw * 100, 1)}%)`).join(', ')}. Lo más sencillo es no comprar más de estos y equilibrar con tus aportaciones.</div>` : ''}</div>
       <div class="card"><h2>📈 Señales claras de compra</h2><div class="small" style="margin-bottom:4px">👆 Toca cualquier activo para ver su gráfica.</div>
         <div class="small muted" style="margin-bottom:6px">Las de señal más favorable, estén o no en tu cartera y sin mirar su peso. Revisados tus activos y ${num(watchN, 0)} más: ${(window.WATCHLIST || []).length} en el móvil (ETFs, grandes de EE. UU., Euro Stoxx 50 e IBEX 35)${scan ? ` y ${scan.scanned} del S&P 500 y Nasdaq 100 cada noche (último: ${esc(scan.date)})` : ''}. Se ordenan buscando la mayor rentabilidad con el menor riesgo: a señal parecida, va antes el que menos oscila. Primero se filtran por precio y tendencia; los 20 mejores se contrastan a fondo (noticias, analistas, cuentas, sentimiento, mercado y avisos de OPA o fusión) y solo salen si lo confirman al menos 3 tipos de datos. ${dropped.length ? `Descartados por oferta de compra o precio fijado: ${esc(dropped.join(', '))}. ` : ''} Para los que no tienes no hay datos oficiales de directivos ni de grandes fondos (solo se descargan de la SEC para tus activos). Aun así, nada garantiza que suba: si compras algo nuevo, empieza con poco (un 2-3% de tu cartera).</div>
         ${clear.length ? clear.map((r, i) => oppOut(Object.assign(r, { earn: earn[r.w.yahoo], pr: prob[r.w.yahoo], ahead: ahead[r.w.yahoo] }), i)).join('') : '<div class="muted small">Hoy ninguno da una señal claramente favorable.</div>'}</div>
-      <div class="card"><h2>📉 Para vigilar o reducir (no son compras)</h2>
-        <div class="small muted" style="margin-bottom:6px">Estos no son oportunidades de compra: son tus activos con señal de precaución (no comprar de más, sin necesidad de vender) o de reducir, para que los tengas vigilados. Nadie sabe con seguridad si algo va a bajar: por eso ves la fuerza de la señal y cuánto ha acertado antes en ese mismo activo.</div>
-        ${sells.length ? sells.map(sellCard).join('') : '<div class="muted small">Ninguno de tus activos tiene hoy señal de vender.</div>'}
-        ${heavy.length ? `<div class="small" style="margin-top:8px"><b>Pesan de más</b> (señal normal, pero por encima del reparto): ${heavy.map(r => `${esc(r.a.name)} ${num(r.g.cw * 100, 1)}% (propuesto ${num(r.g.tw * 100, 1)}%)`).join(', ')}. Lo más sencillo es no comprar más de estos y equilibrar con tus aportaciones.</div>` : ''}</div>
       <div class="card" id="ownCard"><h2>⭐ Tu lista</h2><div class="small muted" style="margin-bottom:6px">Activos que quieres vigilar aunque no los tengas. Aquí salen siempre, con la señal que tengan.</div>
         ${own.map((r, i) => r ? oppOut(Object.assign(r, { earn: earn[r.w.yahoo], pr: prob[r.w.yahoo], ahead: ahead[r.w.yahoo] }), i, settings.watch[i].yahoo) : `<div class="reason small">${esc(settings.watch[i].name)}: sin datos ahora <button class="icon" data-wdel="${esc(settings.watch[i].yahoo)}">✕</button></div>`).join('') || '<div class="muted small">Aún no has añadido ninguno.</div>'}
         <input id="wq" placeholder="Añadir: busca por nombre o ticker (ej. Coca-Cola, KO)" style="margin-top:8px"><div id="wres"></div></div>
