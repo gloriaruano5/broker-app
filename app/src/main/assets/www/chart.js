@@ -84,7 +84,8 @@
 
   /**
    * Dibuja la gráfica en `root`.
-   * data = {t,o,h,l,c,v} (segundos UTC), opts = {intraday, cost, currency, prefs, onPrefs, visible}
+   * data = {t,o,h,l,c,v} (segundos UTC), opts = {intraday, cost, currency, prefs, onPrefs, visible, alt}
+   * alt(ts, close) -> {v, real, ccy}: precio equivalente del fondo (cuando se dibuja su índice)
    */
   function render(root, data, opts) {
     // Colores del tema elegido en Ajustes.
@@ -205,6 +206,7 @@
       const colr = ch >= 0 ? COL.up : COL.down;
       let s = `<div><b>${dateFmt(t[k])}</b>${opts.currency ? ' · ' + opts.currency : ''}</div>`;
       s += `<div>A ${sp(colr, fmt(o[k]))} M ${sp(colr, fmt(h[k]))} m ${sp(colr, fmt(l[k]))} C ${sp(colr, fmt(c[k]))} ${sp(colr, (ch >= 0 ? '+' : '') + (ch * 100).toFixed(2) + '%')} <span class="muted">rango ${(amp * 100).toFixed(2)}%</span></div>`;
+      if (opts.alt) { const x = opts.alt(t[k] - off, c[k]); if (x && isFinite(x.v)) s += `<div>${sp(COL.cost, `En Trade Republic: ${x.real ? '' : '≈ '}${fmt(x.v)} ${x.ccy || '€'} por participación${x.real ? '' : x.pre ? ' (estimado: el fondo aún no cotizaba)' : ' (estimado)'}`)}</div>`; }
       if (opts.cost) { const r = c[k] / opts.cost - 1; s += `<div>${sp(COL.cost, 'Frente a tu compra: ' + (r >= 0 ? '+' : '') + (r * 100).toFixed(1) + '%')}</div>`; }
       const ex = [];
       if (ind.ma) ex.push(ind.ma.map(m => sp(m.col, `MA(${m.p}) ${fmt(m.v[k])}`)).join(' '));

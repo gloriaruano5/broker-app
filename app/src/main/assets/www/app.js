@@ -1186,6 +1186,34 @@
       ${out.slice().reverse().map(e => `<div class="reason small"><b class="down">${pctS(e.dd)}</b> · ${ym(e.pkT)} → ${ym(e.trT)} (${yrs(e.pkT, e.trT)} bajando) · ${e.recT ? `recuperado en ${ym(e.recT)} (${yrs(e.trT, e.recT)} después)` : '<span class="warn">aún no ha recuperado el máximo</span>'}</div>`).join('')}
       <div class="small muted">Con datos ${w.t.length > 2000 ? 'semanales' : 'semanales o mensuales'}: las caídas dentro de una misma semana pueden ser algo mayores. Que se recuperara antes no garantiza que vuelva a pasar.</div>`;
   }
+  /** Cuando la gráfica muestra el índice: precio de una participación del fondo en cada fecha.
+   *  Real si el fondo ya cotizaba; si no, estimado con el índice pasado a la moneda del fondo y escalado al precio de hoy. */
+  async function fundEquivalent(a, idx, price, fundCcy, interval) {
+    const fund = await yahoo(a.yahoo, 'max', interval).catch(() => null);
+    const iCcy = idx.meta && idx.meta.currency, fCcy = fundCcy || 'EUR';
+    let fx = null, div = 1;
+    if (iCcy && iCcy !== fCcy && fCcy === 'EUR') {
+      let base = iCcy; if (iCcy === 'GBp' || iCcy === 'GBX') { base = 'GBP'; div = 100; }
+      fx = await yahoo(`EUR${base}=X`, 'max', interval).catch(() => null);
+      if (fx && (!fx.c || !fx.c.length)) fx = null;
+    }
+    const near = (s, ts, tol) => { // último punto de la serie con fecha <= ts (o el primero)
+      if (!s || !s.t || !s.t.length) return -1;
+      let lo = 0, hi = s.t.length - 1, r = -1;
+      while (lo <= hi) { const m = (lo + hi) >> 1; if (s.t[m] <= ts + 3600) { r = m; lo = m + 1; } else hi = m - 1; }
+      if (tol == null) return r < 0 ? 0 : r;
+      return r >= 0 && ts - s.t[r] <= tol ? r : -1;
+    };
+    const conv = (ts, v) => fx ? v / div / fx.c[near(fx, ts)] : v;
+    const lastI = idx.c.length - 1, k = price / conv(idx.t[lastI], idx.c[lastI]);
+    if (!isFinite(k) || k <= 0) return null;
+    const tol = (interval === '1mo' ? 20 : 5) * 86400, ccy = fCcy === 'EUR' ? '€' : fCcy;
+    const fundStart = fund && fund.t && fund.t.length ? fund.t[0] : Infinity;
+    return (ts, close) => {
+      if (ts >= fundStart) { const j = near(fund, ts, tol); if (j >= 0) return { v: fund.c[j], real: true, ccy }; }
+      return { v: conv(ts, close) * k, real: false, pre: ts < fundStart, ccy };
+    };
+  }
   async function tabChart(a, d, body) {
     if (!a.index) { const df = (window.DEFAULT_ASSETS || []).find(x => x.id === a.id); if (df && df.index) { a.index = df.index; a.indexName = df.indexName; } }
     const prefs = Object.assign({ candle: '1d', type: 'velas', main: ['ma'], sub: 'kdj', vol: true }, load('chartPrefs', {}));
@@ -1247,8 +1275,9 @@
     if (chartHandle) { try { chartHandle.destroy(); } catch (e) {} chartHandle = null; }
     const root = $('#pcRoot');
     const pos = window.Portfolio.position(a);
-    chartHandle = window.ProChart.render(root, data, { intraday: !prefs.all && /m$/.test(cd[3]), cost: pos.avg > 0 && !idxUsed ? pos.avg : null, currency: data.meta && data.meta.currency, prefs, visible: prefs.all ? data.c.length : cd[4] });
-    if (prefs.all) root.insertAdjacentHTML('afterbegin', `<div class="small" style="margin:4px 0">${idxUsed ? `📜 Mostrando <b>${esc(a.indexName || idxUsed)}</b> desde ${new Date(data.t[0] * 1000).getFullYear()}: este fondo cotiza desde hace menos, pero sigue a ese índice, así que se ven todas sus crisis. Precio del índice, no del fondo.` : `📜 Todo el historial que hay de este activo, desde ${new Date(data.t[0] * 1000).getFullYear()}.`}</div>`);
+    const alt = idxUsed ? await fundEquivalent(a, data, price, d.meta.currency, cd[3] === '1mo' ? '1mo' : '1wk').catch(() => null) : null;
+    chartHandle = window.ProChart.render(root, data, { alt, intraday: !prefs.all && /m$/.test(cd[3]), cost: pos.avg > 0 && !idxUsed ? pos.avg : null, currency: data.meta && data.meta.currency, prefs, visible: prefs.all ? data.c.length : cd[4] });
+    if (prefs.all) root.insertAdjacentHTML('afterbegin', `<div class="small" style="margin:4px 0">${idxUsed ? `📜 Mostrando <b>${esc(a.indexName || idxUsed)}</b> desde ${new Date(data.t[0] * 1000).getFullYear()}: este fondo cotiza desde hace menos, pero sigue a ese índice, así que se ven todas sus crisis. Las cifras son las del índice${data.meta && data.meta.currency ? ' (' + esc(data.meta.currency) + ')' : ''}, no las del fondo.${alt ? ' Toca un punto y verás también lo que costaba una participación en Trade Republic.' : ''}` : `📜 Todo el historial que hay de este activo, desde ${new Date(data.t[0] * 1000).getFullYear()}.`}</div>`);
     $('#pcFit').onclick = () => chartHandle && chartHandle.fit();
     if (!data.v.some(x => x > 0)) root.insertAdjacentHTML('beforeend', '<div class="small muted" style="margin-top:4px">Este activo no publica volumen en este intervalo.</div>');
     const w = (cd[3] === '1wk' || cd[3] === '1mo') && !idxUsed ? data : await yahoo(a.yahoo, 'max', '1wk').catch(() => null);
