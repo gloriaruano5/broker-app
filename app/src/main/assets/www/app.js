@@ -2327,6 +2327,9 @@
           // Si el activo está en la lista inicial pero aún no en el móvil, se añade al importar.
           if (!a) { const d = window.DEFAULT_ASSETS.find(x => x.id === id); if (d) { a = Object.assign({ qty: 0, cost: 0 }, d); assets.push(a); } else miss.push(id); }
           if (a) { a.qty = q; a.avgEur = avg; a.costEur = q * avg; a.cost = 0; a.ops = []; delete a.seed; a.seeded = j.date ? 'exacta ' + j.date : 'exacta'; n++; } });
+        // Lo vendido del todo ya no tiene nada que vender: fuera sus órdenes de venta.
+        const zero = assets.filter(a => j.pos && j.pos[a.id] && !(+j.pos[a.id][0] > 0)).map(a => a.yahoo);
+        if (zero.length) { settings.orders = orders().filter(o => !(o.side === 'venta' && zero.includes(o.sym))); save('settings', settings); syncNotif(); }
         persist(); clearCache(); toast(`Cargadas ${n} posiciones${gone.length ? `, quitado: ${gone.map(a => a.name).join(', ')}` : ''}${miss.length ? ` (no se encontró: ${miss.join(', ')})` : ''}`); stack.length = 0; current = { name: 'cartera' }; render(); return;
       }
       if (j.orders && !j.assets) { // órdenes limitadas: {"orders":[[símbolo Yahoo, nombre, "compra"|"venta", límite €, importe €, revisar?]]}
