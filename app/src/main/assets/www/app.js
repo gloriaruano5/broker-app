@@ -2317,14 +2317,17 @@
     $('#expBtn').onclick = () => { $('#backup').value = JSON.stringify({ assets, settings }); $('#backup').select(); };
     bindTR();
     $('#impBtn').onclick = () => { try { const j = JSON.parse($('#backup').value);
-      if (j.pos && !j.assets) { // posiciones exactas del bróker: {"pos":{"id":[acciones, precio medio en €]}}
+      if ((j.pos || j.quitar) && !j.assets) { // posiciones exactas del bróker: {"pos":{"id":[acciones, precio medio en €]}, "quitar":["id"]}
         let n = 0;
         const miss = [];
-        Object.entries(j.pos).forEach(([id, [q, avg]]) => { let a = assets.find(x => x.id === id);
+        // Activos vendidos del todo y sin plan: se quitan de la lista junto con sus órdenes.
+        const gone = assets.filter(a => (j.quitar || []).includes(a.id));
+        if (gone.length) { const syms = gone.map(a => a.yahoo); assets = assets.filter(a => !gone.includes(a)); settings.orders = orders().filter(o => !syms.includes(o.sym)); save('settings', settings); syncNotif(); }
+        Object.entries(j.pos || {}).forEach(([id, [q, avg]]) => { let a = assets.find(x => x.id === id);
           // Si el activo está en la lista inicial pero aún no en el móvil, se añade al importar.
           if (!a) { const d = window.DEFAULT_ASSETS.find(x => x.id === id); if (d) { a = Object.assign({ qty: 0, cost: 0 }, d); assets.push(a); } else miss.push(id); }
           if (a) { a.qty = q; a.avgEur = avg; a.costEur = q * avg; a.cost = 0; a.ops = []; delete a.seed; a.seeded = j.date ? 'exacta ' + j.date : 'exacta'; n++; } });
-        persist(); clearCache(); toast(`Cargadas ${n} posiciones${miss.length ? ` (no se encontró: ${miss.join(', ')})` : ''}`); stack.length = 0; current = { name: 'cartera' }; render(); return;
+        persist(); clearCache(); toast(`Cargadas ${n} posiciones${gone.length ? `, quitado: ${gone.map(a => a.name).join(', ')}` : ''}${miss.length ? ` (no se encontró: ${miss.join(', ')})` : ''}`); stack.length = 0; current = { name: 'cartera' }; render(); return;
       }
       if (j.orders && !j.assets) { // órdenes limitadas: {"orders":[[símbolo Yahoo, nombre, "compra"|"venta", límite €, importe €, revisar?]]}
         settings.orders = j.orders.map(([sym, name, side, lim, e, chk]) => ({ id: Math.random().toString(36).slice(2, 9), sym, name: (assets.find(a => a.yahoo === sym) || {}).name || name, side, lim: +lim, eur: +e || null, check: !!chk }));
