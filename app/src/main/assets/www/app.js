@@ -1126,7 +1126,10 @@
         ${ev.whyList && ev.whyList.length ? `<div class="small" style="margin-top:6px"><b>Lo que más pesa:</b>${ev.whyList.map(x => `<div class="${x.pro ? 'up' : 'down'}" style="margin-top:3px">${x.pro ? '✓ A favor' : '✗ En contra'}: <span style="color:var(--text)">${esc(x.text)}</span></div>`).join('')}</div>` : ''}
         ${beforeHtml(ahead, A.bucketOf(ev.score))}</div>
       ${fcHtml}
-      ${w ? rangesCardHtml(a, A.priceRanges(w, pxNow, bt && bt.calib), fxR, curR, pxNow, ys && ys.targetPrice, fcObj) : ''}
+      ${(() => { try { // si falla el historial semanal, se usa el diario de 2 años tomando un cierre por semana
+        const wd = { t: d.t.filter((_, i) => (d.t.length - 1 - i) % 5 === 0), c: d.c.filter((_, i) => (d.c.length - 1 - i) % 5 === 0) };
+        const rg = (w && A.priceRanges(w, pxNow, bt && bt.calib)) || A.priceRanges(wd, pxNow);
+        return rangesCardHtml(a, rg, fxR, curR, pxNow, ys && ys.targetPrice, fcObj); } catch (e) { return ''; } })()}
       ${bt ? (() => { const st = bt.strategy, yr = new Date(st.from * 1000).getFullYear();
         const cov = bt.calib && bt.calib[13] ? bt.calib[13].coverage : null;
         return `<div class="card"><h2>¿Ha funcionado antes?</h2>
