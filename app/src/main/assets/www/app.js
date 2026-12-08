@@ -1007,11 +1007,21 @@
 
   /** Bloque «Hasta dónde podría llegar» (1 mes, 3 meses, 1 año), en la pestaña Análisis justo debajo de la previsión a 1 año.
    *  A 1 y 3 meses: lo que se mueve el activo. A 1 año: la misma previsión de arriba (y de Oportunidades), para que no haya dos cifras distintas. */
-  function rangesCardHtml(a, ranges, fxR, curR, last, target, fc) {
+  function rangesCardHtml(a, ranges, fxR, curR, last, target, fc, earn) {
     if (!ranges) return '';
+    // Resultados dentro del plazo: el precio suele dar un salto ese día. Se suma ese salto (lo típico en este activo) al rango de 1 y 3 meses.
+    let earnTxt = '';
+    if (earn && earn.ms > Date.now() && earn.jump > 0) {
+      const days = (earn.ms - Date.now()) / 86400000, z = 1.2816;
+      ranges = ranges.map(r => { if (r.weeks === 52 || days > r.weeks * 7) return r;
+        const sd = Math.log(r.high / r.mid) / z, sd2 = Math.sqrt(sd * sd + earn.jump * earn.jump);
+        const low = last * Math.exp(-z * sd2), high = last * Math.exp(z * sd2);
+        return Object.assign({}, r, { low, high, lowPct: low / last - 1, highPct: high / last - 1, earn: true }); });
+      if (ranges.some(r => r.earn)) earnTxt = ` <b>Incluye los resultados del ${new Date(earn.ms).toLocaleDateString('es-ES', { day: 'numeric', month: 'long' })}${earn.est ? ' (fecha estimada)' : ''}</b>: en los días de más movimiento de ${esc(a.name)} el precio suele saltar un ${num(earn.jump * 100, 1)}%, y por eso el rango ${ranges.filter(r => r.earn).length > 1 ? 'de 1 y 3 meses es' : 'de 3 meses es'} más ancho.`;
+    }
     if (fc) ranges = ranges.map(r => r.weeks !== 52 ? r : Object.assign({}, r, { label: '1 año', low: last * (1 + fc.lo), high: last * (1 + fc.hi), lowPct: fc.lo, highPct: fc.hi }));
     return `<div class="card"><h2>📆 Hasta dónde podría llegar</h2>
-        <div class="small muted" style="margin-bottom:8px">Hay unas 8 posibilidades de 10 de que el precio esté dentro de cada rango. ${fc ? `A 1 y 3 meses sale de lo que se mueve ${esc(a.name)} (volatilidad de los últimos ${ranges[0].years} años: ${num(ranges[0].volYear * 100, 0)}% al año); a 1 año es la previsión de arriba, que junta todo lo analizado.` : `Sale de lo que se mueve ${esc(a.name)} (volatilidad de los últimos ${ranges[0].years} años: ${num(ranges[0].volYear * 100, 0)}% al año) y no supone que vaya a subir ni a bajar.`}</div>
+        <div class="small muted" style="margin-bottom:8px">Hay unas 8 posibilidades de 10 de que el precio esté dentro de cada rango. ${fc ? `A 1 y 3 meses sale de lo que se mueve ${esc(a.name)} (volatilidad de los últimos ${ranges[0].years} años: ${num(ranges[0].volYear * 100, 0)}% al año); a 1 año es la previsión de arriba, que junta todo lo analizado.` : `Sale de lo que se mueve ${esc(a.name)} (volatilidad de los últimos ${ranges[0].years} años: ${num(ranges[0].volYear * 100, 0)}% al año) y no supone que vaya a subir ni a bajar.`}${earnTxt}</div>
         ${ranges.map(r => { const lo = r.low * fxR, hi = r.high * fxR, mid = r.mid * fxR, now = last * fxR;
           const span = hi - lo || 1, pNow = Math.max(0, Math.min(100, (now - lo) / span * 100));
           return `<div style="margin:12px 0"><div class="row small"><b class="grow">En ${r.label}</b><span class="muted">hoy ${num(now, 2)} ${curR}</span></div>
@@ -1129,7 +1139,12 @@
       ${(() => { try { // si falla el historial semanal, se usa el diario de 2 años tomando un cierre por semana
         const wd = { t: d.t.filter((_, i) => (d.t.length - 1 - i) % 5 === 0), c: d.c.filter((_, i) => (d.c.length - 1 - i) % 5 === 0) };
         const rg = (w && A.priceRanges(w, pxNow, bt && bt.calib)) || A.priceRanges(wd, pxNow);
-        return rangesCardHtml(a, rg, fxR, curR, pxNow, ys && ys.targetPrice, fcObj); } catch (e) { return ''; } })()}
+        // Fecha de resultados (Yahoo o estimada con la SEC) y salto típico de este activo: mediana de sus 8 mayores movimientos de un día en 2 años (unos 8 resultados).
+        const sa = extra.sec && a.sec && extra.sec.assets[a.sec], nr = sa && sa.nextReport && sa.nextReport.estimate;
+        const ms = ys && ys.earnings && ys.earnings[0] ? ys.earnings[0] * 1000 : nr ? new Date(nr + 'T12:00').getTime() : null;
+        let jump = 0; if (ms) { const mv = []; for (let i = 1; i < d.c.length; i++) if (d.c[i] > 0 && d.c[i - 1] > 0) mv.push(Math.abs(Math.log(d.c[i] / d.c[i - 1])));
+          if (mv.length > 200) { mv.sort((x, y) => y - x); jump = Math.min(0.25, Math.max(0.02, (mv[3] + mv[4]) / 2)); } }
+        return rangesCardHtml(a, rg, fxR, curR, pxNow, ys && ys.targetPrice, fcObj, ms ? { ms, jump, est: !(ys && ys.earnings && ys.earnings[0]) } : null); } catch (e) { return ''; } })()}
       ${bt ? (() => { const st = bt.strategy, yr = new Date(st.from * 1000).getFullYear();
         const cov = bt.calib && bt.calib[13] ? bt.calib[13].coverage : null;
         return `<div class="card"><h2>¿Ha funcionado antes?</h2>
