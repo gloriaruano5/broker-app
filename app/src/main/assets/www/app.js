@@ -1005,11 +1005,13 @@
     return extra;
   }
 
-  /** Bloque «Hasta dónde podría llegar» (1 mes, 3 meses, 12 meses). Se usa en Análisis y en Gráfica. */
-  function rangesCardHtml(a, ranges, fxR, curR, last, target) {
+  /** Bloque «Hasta dónde podría llegar» (1 mes, 3 meses, 1 año), en la pestaña Análisis justo debajo de la previsión a 1 año.
+   *  A 1 y 3 meses: lo que se mueve el activo. A 1 año: la misma previsión de arriba (y de Oportunidades), para que no haya dos cifras distintas. */
+  function rangesCardHtml(a, ranges, fxR, curR, last, target, fc) {
     if (!ranges) return '';
-    return `<div class="card"><h2>Hasta dónde podría llegar</h2>
-        <div class="small muted" style="margin-bottom:8px">Según lo que se mueve ${esc(a.name)} (volatilidad de los últimos ${ranges[0].years} años: ${num(ranges[0].volYear * 100, 0)}% al año), hay unas 8 posibilidades de 10 de que el precio esté dentro de este rango.${ranges[1].calibrated ? ' Rango ajustado con lo que pasó de verdad en su historial.' : ''} No supone que vaya a subir ni a bajar: para eso mira la orientación en «Análisis».</div>
+    if (fc) ranges = ranges.map(r => r.weeks !== 52 ? r : Object.assign({}, r, { label: '1 año', low: last * (1 + fc.lo), high: last * (1 + fc.hi), lowPct: fc.lo, highPct: fc.hi }));
+    return `<div class="card"><h2>📆 Hasta dónde podría llegar</h2>
+        <div class="small muted" style="margin-bottom:8px">Hay unas 8 posibilidades de 10 de que el precio esté dentro de cada rango. ${fc ? `A 1 y 3 meses sale de lo que se mueve ${esc(a.name)} (volatilidad de los últimos ${ranges[0].years} años: ${num(ranges[0].volYear * 100, 0)}% al año); a 1 año es la previsión de arriba, que junta todo lo analizado.` : `Sale de lo que se mueve ${esc(a.name)} (volatilidad de los últimos ${ranges[0].years} años: ${num(ranges[0].volYear * 100, 0)}% al año) y no supone que vaya a subir ni a bajar.`}</div>
         ${ranges.map(r => { const lo = r.low * fxR, hi = r.high * fxR, mid = r.mid * fxR, now = last * fxR;
           const span = hi - lo || 1, pNow = Math.max(0, Math.min(100, (now - lo) / span * 100));
           return `<div style="margin:12px 0"><div class="row small"><b class="grow">En ${r.label}</b><span class="muted">hoy ${num(now, 2)} ${curR}</span></div>
@@ -1017,7 +1019,7 @@
               <div style="position:absolute;top:-4px;left:calc(${pNow.toFixed(1)}% - 2px);width:4px;height:18px;background:#fff;border-radius:2px"></div></div>
             <div class="row small" style="justify-content:space-between"><span class="down">▼ ${num(lo, 2)} ${curR} (${pctS(r.lowPct)})</span><span class="up">${num(hi, 2)} ${curR} (${pctS(r.highPct)}) ▲</span></div></div>`; }).join('')}
         ${target ? `<div class="small" style="margin-top:6px">Precio objetivo medio de los analistas a 12 meses: <b>${num(target * fxR, 2)} ${curR}</b> (${pctS(target / last - 1)}).</div>` : ''}
-        <div class="small muted" style="margin-top:8px">Es la estadística de su propio pasado, no una predicción: un suceso nuevo (resultados, aranceles, una crisis) puede sacarlo del rango. La marca blanca es el precio de hoy.</div></div>`;
+        <div class="small muted" style="margin-top:8px">Un suceso nuevo (resultados, aranceles, una crisis) puede sacarlo del rango. La marca blanca es el precio de hoy.</div></div>`;
   }
   /**
    * «En la práctica»: lo que la orientación significa para ti, en 2-3 líneas, para entenderlo de un vistazo.
@@ -1102,7 +1104,7 @@
     const ccy = d.meta.currency || '';
     const today = new Date().toISOString().slice(0, 10);
     const watch = [];
-    const ys = extra.summary;
+    const ys = extra.summary, pxNow = d.meta.price || d.c[d.c.length - 1];
     if (ys && ys.earnings && ys.earnings[0]) watch.push(`Resultados el ${new Date(ys.earnings[0] * 1000).toLocaleDateString('es-ES', { day: 'numeric', month: 'long' })}`);
     else if (extra.sec && a.sec && extra.sec.assets[a.sec] && extra.sec.assets[a.sec].nextReport && extra.sec.assets[a.sec].nextReport.estimate >= today) watch.push(`Resultados hacia el ${new Date(extra.sec.assets[a.sec].nextReport.estimate).toLocaleDateString('es-ES', { day: 'numeric', month: 'long' })} (estimado)`);
     const lim = new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10);
@@ -1124,6 +1126,7 @@
         ${ev.whyList && ev.whyList.length ? `<div class="small" style="margin-top:6px"><b>Lo que más pesa:</b>${ev.whyList.map(x => `<div class="${x.pro ? 'up' : 'down'}" style="margin-top:3px">${x.pro ? '✓ A favor' : '✗ En contra'}: <span style="color:var(--text)">${esc(x.text)}</span></div>`).join('')}</div>` : ''}
         ${beforeHtml(ahead, A.bucketOf(ev.score))}</div>
       ${fcHtml}
+      ${w ? rangesCardHtml(a, A.priceRanges(w, pxNow, bt && bt.calib), fxR, curR, pxNow, ys && ys.targetPrice, fcObj) : ''}
       ${bt ? (() => { const st = bt.strategy, yr = new Date(st.from * 1000).getFullYear();
         const cov = bt.calib && bt.calib[13] ? bt.calib[13].coverage : null;
         return `<div class="card"><h2>¿Ha funcionado antes?</h2>
@@ -1244,17 +1247,7 @@
         <b>RSI</b>: por encima de 70 caro a corto plazo, por debajo de 30 barato.<br>
         <b>MACD</b>: barras verdes y crecientes = impulso alcista; rojas = bajista.<br>
         Ningún indicador acierta siempre; úsalos juntos y como orientación.</div></details></div>
-      <div id="rgBox"></div>
       <div class="card" id="histCard"></div>`;
-    (async () => { // también aquí los posibles precios a 1, 3 y 12 meses
-      const wk = await yahoo(a.yahoo, 'max', '1wk').catch(() => null); if (!wk) return;
-      const bt = await assetBacktest(a).catch(() => null), fxR = await fxToEur(d.meta.currency).catch(() => null) || 1;
-      const curR = fxR !== 1 || d.meta.currency === 'EUR' ? '€' : (d.meta.currency || '');
-      const last = d.meta.price || d.c[d.c.length - 1];
-      const ys = isCrypto(a) ? null : await yahooSummary(a.yahoo).catch(() => null);
-      const html = rangesCardHtml(a, A.priceRanges(wk, last, bt && bt.calib), fxR, curR, last, ys && ys.targetPrice);
-      if ($('#rgBox')) $('#rgBox').innerHTML = html;
-    })();
     body.querySelectorAll('[data-cd]').forEach(b => b.onclick = () => setP({ candle: b.dataset.cd }));
     body.querySelectorAll('[data-ty]').forEach(b => b.onclick = () => setP({ type: b.dataset.ty }));
     body.querySelectorAll('[data-mi]').forEach(b => b.onclick = () => { const k = b.dataset.mi; setP({ main: prefs.main.includes(k) ? prefs.main.filter(x => x !== k) : prefs.main.concat(k) }); });
@@ -2130,8 +2123,8 @@
       <div class="disclaimer">Lista orientativa generada automáticamente, no es asesoramiento financiero. Nadie sabe si un precio va a subir o bajar: la prueba histórica muestra que la app acierta la dirección poco más que el azar, y que lo que más ayuda es repartir bien y comprar de forma regular. Decide tú y no inviertas dinero que puedas necesitar.</div>`;
     view.querySelectorAll('.opp[data-open]').forEach(el => el.onclick = e => {
       if (e.target.closest('button')) return;
-      if (el.dataset.open) { go('detalle', el.dataset.open); current.tab = 'grafica'; render(); }
-      else openExternal({ name: el.dataset.nm, yahoo: el.dataset.sym });
+      if (el.dataset.open) { go('detalle', el.dataset.open); current.tab = 'analisis'; render(); }
+      else openExternal({ name: el.dataset.nm, yahoo: el.dataset.sym }, 'analisis');
     });
     bindPa(view);
     view.querySelectorAll('[data-wdel]').forEach(b => b.onclick = e => { e.stopPropagation(); settings.watch = (settings.watch || []).filter(x => x.yahoo !== b.dataset.wdel); save('settings', settings); renderOpps(); });
