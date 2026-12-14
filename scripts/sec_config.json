@@ -1,5 +1,5 @@
 {
-  "tickers": ["NVDA", "VST", "MP", "RDDT", "Q", "DXYZ", "TSM", "POET", "PDD", "GOOGL"],
+  "tickers": ["NVDA", "VST", "MP", "RDDT", "Q", "DXYZ", "TSM", "POET", "PDD", "GOOGL", "WST", "SPCX"],
   "ciks": {},
   "match": {
     "NVDA": {"pattern": "^NVIDIA", "cusips": ["67066G104"]},
@@ -11,7 +11,9 @@
     "TSM": {"pattern": "^TAIWAN SEMICONDUCTOR", "cusips": ["874039100"]},
     "POET": {"pattern": "^POET TECH"},
     "PDD": {"pattern": "^PDD HOLDINGS|^PINDUODUO", "cusips": ["722304102"]},
-    "GOOGL": {"pattern": "^ALPHABET", "cusips": ["02079K305", "02079K107"]}
+    "GOOGL": {"pattern": "^ALPHABET", "cusips": ["02079K305", "02079K107"]},
+    "WST": {"pattern": "^WEST PHARMACEUTICAL", "cusips": ["955306105"]},
+    "SPCX": {"pattern": "^SPACE EXPLORATION", "cusips": ["84615Q103"]}
   },
   "funds": [
     {"name": "Berkshire Hathaway (Buffett)", "cik": 1067983},
