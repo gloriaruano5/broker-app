@@ -33,7 +33,11 @@
   window.__nativeResolve = (id, status, body) => { const p = pending[id]; if (p) { delete pending[id]; p({ status, text: body }); } };
   function http(url, headers) {
     if (window.NativeHttp) {
-      return new Promise(res => { const id = 'r' + (++reqId); pending[id] = res; window.NativeHttp.request(id, url, JSON.stringify(headers || {})); });
+      return new Promise(res => {
+        const id = 'r' + (++reqId); pending[id] = res; window.NativeHttp.request(id, url, JSON.stringify(headers || {}));
+        // Red de seguridad: si el móvil nunca contesta (respuesta perdida), no se queda esperando para siempre.
+        setTimeout(() => { if (pending[id]) { delete pending[id]; res({ status: 0, text: 'ERROR: sin respuesta' }); } }, 90000);
+      });
     }
     return fetch(url, { headers: headers || {} }).then(async r => ({ status: r.status, text: await r.text() }))
       .catch(e => ({ status: 0, text: 'ERROR: ' + e.message }));
@@ -1991,11 +1995,30 @@
     return `Acierto histórico: tras esta señal bajó a 3 meses el ${p(1 - s.up)} de las veces (en general, el ${p(1 - base.up)}). ${1 - s.up > 1 - base.up + 0.03 ? 'Aquí ha servido algo para evitar caídas.' : 'Aquí NO ha acertado más que el azar: tómalo con mucha cautela.'}`;
   }
 
+  /** Espera como mucho ms; si no ha llegado, sigue con lo que haya (fb). Lo que tarde se termina igual en segundo plano y queda guardado. */
+  const within = (p, ms, fb) => Promise.race([Promise.resolve(p).catch(() => fb), new Promise(r => setTimeout(() => r(fb), ms))]);
   async function renderOpps() {
     $('#title').textContent = 'Oportunidades de compra';
-    view.innerHTML = `<div class="card"><div class="small muted">Analizando a fondo tus ${assets.length} activos (gráfica, noticias, cuentas, directivos, grandes fondos, analistas, geopolítica, miedo y codicia) y buscando entre unos 600 más del mercado… La primera vez del día puede tardar 1-2 minutos.</div></div>`;
-    const fg = { stocks: await fearGreedStocks().catch(() => null), crypto: await fearGreedCrypto().catch(() => null) };
-    const snaps = (await Promise.all(assets.map(a => snapshot(a).catch(() => null)))).filter(Boolean);
+    try { await renderOppsInner(); } catch (e) {
+      if (current.name !== 'oportunidades') return;
+      view.innerHTML = `<div class="card"><b>No se han podido cargar las oportunidades.</b><div class="small muted" style="margin:6px 0">Puede ser la conexión o que alguna fuente de datos no responde. Detalle: ${esc(String(e && e.message || e))}</div><button class="btn" id="oppRetry">Reintentar</button></div>`;
+      $('#oppRetry').onclick = () => renderOpps();
+    }
+  }
+  async function renderOppsInner() {
+    view.innerHTML = `<div class="card"><div class="small muted">Analizando a fondo tus ${assets.length} activos (gráfica, noticias, cuentas, directivos, grandes fondos, analistas, geopolítica, miedo y codicia) y buscando entre unos 600 más del mercado… La primera vez del día puede tardar 1-2 minutos.</div><div class="small" id="oppStep" style="margin-top:6px">Preparando…</div></div>`;
+    const step = t => { const el = document.getElementById('oppStep'); if (el && current.name === 'oportunidades') el.textContent = t; };
+    // Tope total de unos 2 minutos: lo que no haya llegado para entonces se deja fuera (se avisa abajo) y queda para la próxima vez.
+    const T0 = Date.now(), left = ms => Math.max(3000, Math.min(ms, 120000 - (Date.now() - T0)));
+    let late = false; const TO = {};
+    const w8 = async (p, ms, fb) => { const v = await within(Promise.resolve(p).catch(() => fb), left(ms), TO); if (v === TO) { late = true; return fb; } return v; };
+    const evP = keyEvents().catch(() => []), fccP = fcCheck().catch(() => null);
+    const [fgS, fgC] = await Promise.all([within(fearGreedStocks(), 15000, null), within(fearGreedCrypto(), 15000, null)]);
+    const fg = { stocks: fgS, crypto: fgC };
+    let nDone = 0; const nAll = assets.length;
+    step(`Tus activos: 0 de ${nAll}…`);
+    if (current.name !== 'oportunidades') return;
+    const snaps = (await Promise.all(assets.map(a => w8(snapshot(a), 45000, null)))).filter(Boolean);
     if (current.name !== 'oportunidades') return;
     const plan = riskPlan(snaps);
     const gap = {}; if (plan) plan.rows.forEach(r => gap[r.id] = r);
@@ -2004,12 +2027,13 @@
       const a = sn.a, d = sn.d;
       const key = isCrypto(a) ? 'c' : 's';
       if (!(key in regimes)) regimes[key] = marketRegime(a).catch(() => null);
-      const regime = await regimes[key];
+      const regime = await w8(regimes[key], 15000, null);
       // Todo lo que hay de cada activo: técnica, noticias y su tono, geopolítica, miedo y codicia, directivos, grandes fondos (13F),
       // cuentas presentadas y valoración, analistas, posiciones cortas y tendencia del mercado.
-      const extra = await gatherExtra(a, d).catch(() => ({ fearGreed: isCrypto(a) ? fg.crypto : fg.stocks, rules: a.rules, regime }));
+      const extra = await w8(gatherExtra(a, d), 40000, { fearGreed: isCrypto(a) ? fg.crypto : fg.stocks, rules: a.rules, regime });
       const ev = A.evaluate(d, extra);
-      const bt = await assetBacktest(a).catch(() => null);
+      const bt = await w8(assetBacktest(a), 15000, null);
+      step(`Tus activos: ${++nDone} de ${nAll}…`);
       const ver = bt ? A.backtestVerdict(bt, ev.score) : null;
       const b = A.bucketOf(ev.score);
       const g = gap[a.id] || null, diff = g ? g.diff : 0;
@@ -2037,11 +2061,13 @@
       } catch (e) { return null; }
     };
     // Los ~100 de la lista se revisan como mucho cada 6 horas (se guarda el resultado), para no saturar a Yahoo.
+    step('Buscando en el resto del mercado…');
     const [phoneRes, scan, usd] = await Promise.all([
-      cached('opp-watch:' + (window.WATCHLIST || []).length, 360, async () => (await Promise.all((window.WATCHLIST || []).map(evalW))).filter(Boolean)).catch(() => []),
-      cached('scan:' + settings.dataRepo, 360, async () => { const r = await http(`https://raw.githubusercontent.com/${settings.dataRepo}/${settings.branch}/data/scan.json`); return r.status === 200 ? JSON.parse(r.text) : null; }).catch(() => null),
-      fxToEur('USD').catch(() => null)
+      w8(cached('opp-watch:' + (window.WATCHLIST || []).length, 360, async () => (await Promise.all((window.WATCHLIST || []).map(evalW))).filter(Boolean)), 60000, []),
+      w8(cached('scan:' + settings.dataRepo, 360, async () => { const r = await http(`https://raw.githubusercontent.com/${settings.dataRepo}/${settings.branch}/data/scan.json`); return r.status === 200 ? JSON.parse(r.text) : null; }), 30000, null),
+      w8(fxToEur('USD'), 15000, null)
     ]);
+    if (current.name !== 'oportunidades') return;
     const seen = new Set([...mine, ...(window.WATCHLIST || []).map(w => w.yahoo)]);
     const fromScan = scan && usd ? scan.top.filter(x => !seen.has(x.sym)).map(x => ({ w: { name: x.name, yahoo: x.sym, tag: [x.sector, x.idx].filter(Boolean).join(' · ') }, score: x.score, label: x.label, kind: x.kind, b: x.b, pxEur: x.px * usd, limit: x.limit * usd, y1: x.y1, night: true, fx: usd, dealFiling: x.dealFiling || null, tb: x.tb || 0 })) : [];
     // Segunda vuelta: los 14 mejores por precio se analizan a fondo (noticias, analistas, cuentas, geopolítica…) y se reordenan.
@@ -2058,7 +2084,8 @@
         return Object.assign({}, r, { sdD, score: ev.score, label: ev.label, kind: ev.kind, b: A.bucketOf(ev.score), ev, extra, deep: true });
       } catch (e) { return r; }
     };
-    const deep = await Promise.all(pre.map(r => deepen(r)));
+    step(`Analizando a fondo los ${pre.length} mejores de fuera…`);
+    const deep = await Promise.all(pre.map(r => w8(deepen(r), 40000, r)));
     // Objetivo: la mayor rentabilidad de la forma más fiable. A igual señal, va antes el que menos oscila (ajuste por riesgo).
     // Desempate con datos que no son el precio: objetivo medio de los analistas y tono de las noticias.
     const tbOf = r => { const ys = r.extra && r.extra.summary, up = ys && ys.targetPrice && r.pxEur && r.fx ? ys.targetPrice / (r.pxEur / r.fx) - 1 : null;
@@ -2069,7 +2096,8 @@
     const outside = deep.filter(r => r.deep && r.ev && !r.ev.deal && (r.ev.cats || []).length >= 3 && (r.b === 'buy' || r.b === 'acc')).sort((x, y) => riskAdj(y) - riskAdj(x)).slice(0, 8);
     const watchN = (window.WATCHLIST || []).length + (scan ? scan.scanned : 0);
     // Tu lista también con el análisis completo, como todo lo demás.
-    const own = (settings.watch || []).length ? (await Promise.all(settings.watch.map(async w => { const r = await evalW(w); return r ? deepen(r, w.type) : null; }))) : [];
+    const own = (settings.watch || []).length ? (await Promise.all(settings.watch.map(w => w8((async () => { const r = await evalW(w); return r ? deepen(r, w.type) : null; })(), 45000, null)))) : [];
+    step('Últimos detalles: resultados y fechas clave…');
     if (current.name !== 'oportunidades') return;
     const balance = rows.filter(r => !r.ev.deal && r.b !== 'caut' && r.b !== 'sell' && r.diff > 0.005).sort((x, y) => y.diff - x.diff || y.ev.score - x.ev.score).slice(0, 5);
     const asSig = r => ({ ev: r.ev, extra: r.extra, deep: true, ownId: r.a.id, w: { name: r.a.name, yahoo: r.a.yahoo, tag: 'En tu cartera' }, score: r.ev.score, label: r.ev.label, kind: r.ev.kind, b: r.b, pxEur: r.pxEur, limit: r.limit, y1: A.changeSince(r.sn.d.t, r.sn.d.c, 365), hist: histText(r.bt, r.b), bt: r.bt, sdD: r.sdD, fx: r.sn.fx });
@@ -2079,16 +2107,16 @@
     // Resultados en los próximos 14 días (para no entrar justo antes) y eventos de impacto alto de esta semana.
     const earn = {}, prob = {}, ahead = {};
     const shown = [...balance.map(r => r.a.yahoo), ...clear.map(r => r.w.yahoo), ...own.filter(Boolean).map(r => r.w.yahoo)];
-    await Promise.all([...[...new Set(shown)].filter(sym => !/-USD$|=F$|=X$|^\^/.test(sym)).map(async sym => {
+    await w8(Promise.all([...[...new Set(shown)].filter(sym => !/-USD$|=F$|=X$|^\^/.test(sym)).map(async sym => {
       const ys = await yahooSummary(sym).catch(() => null);
       const t = ys && (ys.earnings || []).find(x => x * 1000 > Date.now() - 86400000);
       if (t) earn[sym] = new Date(t * 1000).toISOString().slice(0, 10);
     }), ...[...new Set(shown)].map(async sym => { prob[sym] = await upProbs(sym).catch(() => null); }),
-      ...[...new Set(shown)].map(async sym => { ahead[sym] = await datesAhead(sym, assets.find(a => a.yahoo === sym)).catch(() => []); })]);
+      ...[...new Set(shown)].map(async sym => { ahead[sym] = await datesAhead(sym, assets.find(a => a.yahoo === sym)).catch(() => []); })]), 30000, null);
     balance.forEach(r => noteAhead(r.a.yahoo, r.a.name, r.a.id, r.b, ahead[r.a.yahoo]));
     [...clear, ...own.filter(Boolean)].forEach(r => noteAhead(r.w.yahoo, r.w.name, r.ownId, r.b, ahead[r.w.yahoo]));
     const wk = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10), td = new Date().toISOString().slice(0, 10);
-    const soon = (await keyEvents().catch(() => [])).filter(e => e.impact === 'alto' && e.date >= td && e.date <= wk);
+    const soon = ((await w8(evP, 10000, [])) || []).filter(e => e.impact === 'alto' && e.date >= td && e.date <= wk);
     if (current.name !== 'oportunidades') return;
     // Una sola lista: cada activo sale una vez, con la previsión a 1 año que junta todo (analistas, cuentas, valoración,
     // lo que suele dar este tipo de activo y la señal de hoy con noticias, sentimiento, directivos, fondos y mercado).
@@ -2126,9 +2154,9 @@
         ${factorsHtml(r.ev, r.extra)}
         <div class="small muted" style="margin-top:2px">${r.hist || histText(r.bt, r.b)}</div></div>`;
     };
-    const fcc = await fcCheck().catch(() => null);
+    const fcc = await w8(fccP, 10000, null);
     if (current.name !== 'oportunidades') return;
-    view.innerHTML = `${soon.length ? `<div class="card signal y"><b>⚠️ Esta semana: ${soon.map(e => `${esc(e.title)} (${new Date(e.date + 'T12:00:00').toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric' })})`).join(' · ')}</b><div class="small" style="margin-top:4px">Si vas a comprar, plantéate esperar a conocer el resultado: evita entrar justo antes de un salto. Más detalle en la Agenda.</div></div>` : ''}
+    view.innerHTML = `${late ? `<div class="card small">⏳ Alguna fuente de datos tardaba demasiado y se ha dejado fuera para no hacerte esperar. Lo que faltaba se sigue cargando por detrás: pulsa ↻ en un par de minutos para verlo completo.</div>` : ''}${soon.length ? `<div class="card signal y"><b>⚠️ Esta semana: ${soon.map(e => `${esc(e.title)} (${new Date(e.date + 'T12:00:00').toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric' })})`).join(' · ')}</b><div class="small" style="margin-top:4px">Si vas a comprar, plantéate esperar a conocer el resultado: evita entrar justo antes de un salto. Más detalle en la Agenda.</div></div>` : ''}
       <div class="card"><h2>🏆 Oportunidades de hoy</h2><div class="small" style="margin-bottom:4px">👆 Toca cualquiera para ver su ficha.</div>
         <div class="small muted" style="margin-bottom:6px">Cada activo sale una sola vez. Están ordenadas por la subida esperada en un año, restando el riesgo de un año malo. Esa cifra junta todo lo analizado: objetivo de los analistas (rebajado, porque suelen prometer de más), cuentas y valoración, lo que suele dar este tipo de activo y la señal de hoy (gráfica, noticias, sentimiento, directivos, grandes fondos, geopolítica y mercado). Entran tus activos que se han quedado por debajo del reparto y los que tienen señal favorable, tuyos o no: revisados tus activos y ${num(watchN, 0)} más${scan ? ` (último escaneo: ${esc(scan.date)})` : ''}. De fuera solo salen los confirmados por al menos 3 tipos de datos. ${dropped.length ? `Descartados por oferta de compra o precio fijado: ${esc(dropped.join(', '))}. ` : ''}Si compras algo nuevo, empieza con poco (un 2-3% de tu cartera). Con «Avísame…» te llega una notificación (se gestionan en Ajustes &gt; Notificaciones).</div>
         ${main.length ? main.map((r, i) => oneCard(r, i)).join('') : '<div class="muted small">Hoy ninguno da una señal favorable y tu cartera está cerca del reparto propuesto.</div>'}

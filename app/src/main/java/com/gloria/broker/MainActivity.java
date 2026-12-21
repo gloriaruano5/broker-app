@@ -44,7 +44,7 @@ public class MainActivity extends Activity {
     private boolean loaded;
     private ValueCallback<Uri[]> fileCb;
     private static final int PICK_FILE = 41;
-    private final ExecutorService pool = Executors.newFixedThreadPool(6);
+    private final ExecutorService pool = Executors.newFixedThreadPool(8);
     private final Handler main = new Handler(Looper.getMainLooper());
 
     @Override
@@ -177,8 +177,8 @@ public class MainActivity extends Activity {
                 String body;
                 try {
                     HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-                    c.setConnectTimeout(15000);
-                    c.setReadTimeout(25000);
+                    c.setConnectTimeout(10000);
+                    c.setReadTimeout(15000);
                     c.setInstanceFollowRedirects(true);
                     c.setRequestProperty("User-Agent", UA);
                     c.setRequestProperty("Accept", "*/*");
@@ -198,7 +198,8 @@ public class MainActivity extends Activity {
                     }
                     body = in == null ? "" : readAll(in);
                     c.disconnect();
-                } catch (Exception e) {
+                } catch (Throwable e) {
+                    // Throwable (no solo Exception): así la app recibe siempre respuesta y nunca se queda esperando.
                     body = "ERROR: " + e.getMessage();
                 }
                 final String js = "window.__nativeResolve(" + JSONObject.quote(id) + "," + status + ","
