@@ -23,6 +23,13 @@
     save('assets', assets);
   }
   let settings = Object.assign({ dataRepo: 'gloriaruano5/broker-app', branch: 'main' }, load('settings', {}));
+  // Destiny Tech100: vendido del todo y retirado de la app, con sus órdenes y avisos de precio.
+  if (assets.some(x => x.id === 'dxyz')) {
+    const syms = ['DXYZ'].concat(assets.filter(x => x.id === 'dxyz').map(x => x.yahoo));
+    assets = assets.filter(x => x.id !== 'dxyz'); save('assets', assets);
+    ['orders', 'priceAlerts'].forEach(k => { if (settings[k]) settings[k] = settings[k].filter(o => !syms.includes(o.sym)); });
+    save('settings', settings);
+  }
   const THEMES_BG = [['', 'Azul noche', '#0b1220'], ['negro', 'Negro', '#000000'], ['turquesa', 'Turquesa', '#0b3a42'], ['morado', 'Morado', '#251847'], ['verde', 'Verde', '#112c21'], ['claro', 'Claro', '#eef2f7'], ['rosa', 'Rosa', '#fdeef2'], ['menta', 'Menta', '#e8f7f0'], ['celeste', 'Celeste', '#e7f3fc'], ['lavanda', 'Lavanda', '#f1edfb'], ['crema', 'Crema', '#fbf5e9']];
   function applyTheme() { if (settings.theme) document.documentElement.dataset.theme = settings.theme; else delete document.documentElement.dataset.theme; }
   applyTheme();
