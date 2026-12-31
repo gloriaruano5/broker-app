@@ -1280,7 +1280,7 @@
       if (lr.length < 20) return '';
       const mu = lr.reduce((x, y) => x + y, 0) / lr.length, sdD = Math.sqrt(lr.reduce((x, y) => x + (y - mu) ** 2, 0) / (lr.length - 1));
       const pxN = d.meta.price || d.c[d.c.length - 1];
-      const f = forecast({ sym: a.yahoo, tag: a.type, vol: sdD * Math.sqrt(perYear(a.yahoo)), pxN, ev, extra, pr: await upProbs(a.yahoo).catch(() => null) });
+      const f = forecast({ sym: a.yahoo, tag: a.type, vol: await yearVol(a.yahoo, sdD), pxN, ev, extra, pr: await upProbs(a.yahoo).catch(() => null) });
       fcRecord(a.yahoo, a.name, pxN, f); fcObj = f;
       return forecastCardHtml(f, await fcCheck(a.yahoo).catch(() => null));
     })().catch(() => '');
@@ -2122,6 +2122,13 @@
     return { exp, lo, hi, pUp, an, nAn, pAn, vol, parts, safety: { level, why, votes: votes.length, agree }, hmed: pr && pr.y1med, yrs: pr && pr.yrs };
   }
 
+  /** Lo que se mueve un activo en un año, para el rango de la previsión: volatilidad semanal de 3 años ampliada como en la prueba
+   *  histórica (a 12 meses hizo falta 1,45 en vez de 1,28 para acertar el 80%). La de los últimos 60 días se dispara tras unas
+   *  semanas agitadas y daba años «buenos» y «malos» exagerados: solo se usa si el activo lleva poco cotizando. */
+  async function yearVol(sym, sdD) {
+    const w = await yahoo(sym, 'max', '1wk').catch(() => null), r = w && w.c.length ? A.priceRanges(w, w.c[w.c.length - 1]) : null;
+    return r ? r[0].volYear * 1.45 / 1.2816 : (sdD || 0.02) * Math.sqrt(perYear(sym));
+  }
   /** Registro de previsiones para comprobar después cuánto acierta (se guarda en el móvil, una por activo y semana). */
   function fcRecord(sym, name, pxN, f) {
     if (!(pxN > 0) || !f) return;
@@ -2322,13 +2329,14 @@
     const heavy = rows.filter(r => r.g && r.g.out && r.diff < 0 && r.b !== 'caut' && r.b !== 'sell');
     const monthly = planTotal() || +settings.monthly || 0;
     // Resultados en los próximos 14 días (para no entrar justo antes) y eventos de impacto alto de esta semana.
-    const earn = {}, prob = {}, ahead = {};
+    const earn = {}, prob = {}, ahead = {}, volY = {};
     const shown = [...balance.map(r => r.a.yahoo), ...clear.map(r => r.w.yahoo), ...own.filter(Boolean).map(r => r.w.yahoo)];
     await w8(Promise.all([...[...new Set(shown)].filter(sym => !/-USD$|=F$|=X$|^\^/.test(sym)).map(async sym => {
       const ys = await yahooSummary(sym).catch(() => null);
       const t = ys && (ys.earnings || []).find(x => x * 1000 > Date.now() - 86400000);
       if (t) earn[sym] = new Date(t * 1000).toISOString().slice(0, 10);
     }), ...[...new Set(shown)].map(async sym => { prob[sym] = await upProbs(sym).catch(() => null); }),
+      ...[...new Set(shown)].map(async sym => { volY[sym] = await yearVol(sym, ([...clear, ...own.filter(Boolean)].find(r => r.w.yahoo === sym) || balance.find(r => r.a.yahoo === sym) || {}).sdD).catch(() => null); }),
       ...[...new Set(shown)].map(async sym => { ahead[sym] = await datesAhead(sym, assets.find(a => a.yahoo === sym)).catch(() => []); })]), 30000, null);
     balance.forEach(r => noteAhead(r.a.yahoo, r.a.name, r.a.id, r.b, ahead[r.a.yahoo]));
     [...clear, ...own.filter(Boolean)].forEach(r => noteAhead(r.w.yahoo, r.w.name, r.ownId, r.b, ahead[r.w.yahoo]));
@@ -2339,7 +2347,7 @@
     // lo que suele dar este tipo de activo y la señal de hoy con noticias, sentimiento, directivos, fondos y mercado).
     // Entran los de señal favorable (tuyos o no) y los tuyos que se han quedado por debajo del reparto.
     const fcOf = r => { const sym = r.w.yahoo, pxN = r.pxN || (r.fx ? r.pxEur / r.fx : null);
-      const f = forecast({ sym, tag: r.w.tag, vol: (r.sdD || 0.02) * Math.sqrt(perYear(sym)), pxN, ev: r.ev, extra: r.extra, pr: prob[sym], score: r.score });
+      const f = forecast({ sym, tag: r.w.tag, vol: volY[sym] || (r.sdD || 0.02) * Math.sqrt(perYear(sym)), pxN, ev: r.ev, extra: r.extra, pr: prob[sym], score: r.score });
       const risk = f.lo > -0.2 ? ['bajo', 'up'] : f.lo > -0.35 ? ['medio', 'warn'] : ['alto', 'down'];
       return Object.assign({ bal: f.exp + 0.25 * f.lo, risk }, f); };
     const seenC = new Set(clear.map(r => r.w.yahoo));
