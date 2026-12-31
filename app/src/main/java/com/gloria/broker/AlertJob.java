@@ -39,7 +39,7 @@ import java.util.zip.GZIPInputStream;
 
 /**
  * Comprobación en segundo plano (cada ~2 horas, aunque la app esté cerrada).
- * Lee los precios de Yahoo y el resumen diario del repositorio, y avisa solo de lo importante
+ * Lee los precios de Yahoo y de LS Exchange (la bolsa de Trade Republic) y el resumen diario del repositorio, y avisa solo de lo importante
  * que la persona ha elegido en Ajustes, con un máximo de avisos al día.
  */
 public class AlertJob extends JobService {
@@ -130,14 +130,19 @@ public class AlertJob extends JobService {
                 if (q == null) continue;
                 qc.put(sym, q);
                 prices++;
-                double px = (Double) q[0], prev = (Double) q[1];
+                double px = (Double) q[0];
                 String ccy = (String) q[2];
-                if (cfg.optBoolean("move", true) && prev > 0) {
-                    double ch = px / prev - 1, lim = a.optBoolean("crypto") ? th * 1.5 : th;
+                double[] eu = euro(q, a.optString("ls"), qc); // el mismo precio en euros que enseña la app
+                String now1 = eu != null ? fmt(eu[0]) + " €" : fmt(px) + " " + ccy;
+                double ch = eu != null ? eu[1] : (Double) q[1] > 0 ? px / (Double) q[1] - 1 : Double.NaN;
+                long when = eu != null ? (long) eu[2] : (Long) q[3];
+                // «Hoy» solo si el precio es de hoy: en fin de semana o festivo se repetiría el movimiento del último día.
+                if (cfg.optBoolean("move", true) && !Double.isNaN(ch) && df.format(new Date(when * 1000)).equals(today)) {
+                    double lim = a.optBoolean("crypto") ? th * 1.5 : th;
                     String k = "mv:" + id + (ch > 0 ? "+" : "-");
                     if (Math.abs(ch) >= lim && !sent.has(k))
                         out.add(new Alert(2, k, name + (ch > 0 ? " sube " : " cae ") + pct(ch) + " hoy",
-                                "Precio " + fmt(px) + " " + ccy + ". Mira el análisis antes de decidir nada.", id));
+                                "Precio " + now1 + ". Mira el análisis antes de decidir nada.", id));
                 }
                 if (cfg.optBoolean("levels", true)) {
                     level(out, lvl, id, name, "stop", a.optDouble("stop", 0), px, ccy, true,
@@ -160,16 +165,20 @@ public class AlertJob extends JobService {
                 JSONObject x = pa.getJSONObject(i);
                 String k = x.optString("k"), sym = x.optString("sym"), name = x.optString("name", sym), what = x.optString("what");
                 double v = x.optDouble("v", 0), eur = x.optDouble("eur", 0); boolean below = x.optBoolean("below", true);
+                double ve = x.optDouble("ve", 0), key = ve > 0 ? ve : v; // nivel en euros: no cambia aunque se mueva la moneda
                 if (k.isEmpty() || sym.isEmpty() || !(v > 0)) continue;
                 for (int j = 0; j < paHit.length(); j++) if (paHit.optString(j).equals(k)) keep.put(k);
                 Object[] q = qc.get(sym);
                 if (q == null) { try { q = quote(sym); } catch (Exception e) { q = null; } if (q != null) { qc.put(sym, q); prices++; } }
                 if (q == null) continue;
-                double px = (Double) q[0]; String ccy = (String) q[2];
+                double[] eu = ve > 0 ? euro(q, x.optString("ls"), qc) : null;
+                double px = eu != null ? eu[0] : (Double) q[0]; String ccy = eu != null ? "€" : (String) q[2];
+                if (eu != null) v = ve;
+                boolean onLs = eu != null && eu[3] > 0;
                 boolean hit = below ? px <= v : px >= v;
                 String asset = x.isNull("id") ? null : x.optString("id", null);
                 if (asset != null && asset.isEmpty()) asset = null;
-                if (hit && paSt.optDouble(k, 0) != v) {
+                if (hit && Math.abs(paSt.optDouble(k, 0) / key - 1) > 1e-6) {
                     String t = what.equals("ordcerca") ? name + ": tu orden está cerca (límite " + fmt(eur) + " €)"
                             : what.equals("orden") ? name + ": ha llegado al límite de tu orden (" + fmt(eur) + " €)"
                             : what.equals("entrada") ? name + " ha llegado a tu precio de entrada (≈" + fmt(eur) + " €)"
@@ -177,12 +186,13 @@ public class AlertJob extends JobService {
                             : name + (below ? " ha bajado a " : " ha subido a ") + "≈" + fmt(eur) + " €";
                     String tx = "Precio ahora " + fmt(px) + " " + ccy + ". " + (what.equals("ordcerca")
                             ? "Le falta menos de un 3% para ejecutarse. Si ya no la quieres o quieres cambiar el precio, hazlo ahora en Trade Republic."
-                            : what.equals("orden") ? "Lo más probable es que se haya ejecutado: míralo en Trade Republic y, si es así, bórrala en la app."
+                            : what.equals("orden") ? (onLs ? "Puede que se haya ejecutado: míralo en Trade Republic y, si es así, bórrala en la app."
+                            : "Es el precio de su bolsa de origen. Trade Republic ejecuta con el de LS Exchange, que puede estar cerrada o ir distinto: compruébalo allí.")
                             : what.equals("stop")
                             ? "Es una bajada fuera de lo normal en un mes. Mira las noticias y el análisis antes de decidir; no vendas por impulso."
                             : "Mira el análisis en la app antes de comprar: la señal puede haber cambiado.");
                     out.add(new Alert(1, "pa:" + k, t, tx, asset));
-                    paSt.put(k, v);
+                    paSt.put(k, key);
                     boolean seen = false; for (int j = 0; j < keep.length(); j++) if (keep.optString(j).equals(k)) seen = true;
                     if (!seen) keep.put(k);
                 } else if (!hit && (below ? px > v * 1.02 : px < v * 0.98)) paSt.remove(k); // se vuelve a activar si se aleja
@@ -218,6 +228,8 @@ public class AlertJob extends JobService {
         try {
             JSONObject row = new JSONObject(get("https://raw.githubusercontent.com/" + repo + "/" + branch + "/data/diario/ultimo.json"));
             String date = row.optString("date");
+            // Si esa noche faltaron las noticias, la señal está incompleta: no se compara con la anterior.
+            boolean partial = row.optBoolean("partial", false);
             if (!date.equals(st.optString("diaryDate"))) {
                 JSONObject ra = row.optJSONObject("assets"); if (ra == null) ra = new JSONObject();
                 JSONObject b = st.optJSONObject("b"), ins = st.optJSONObject("ins");
@@ -227,7 +239,7 @@ public class AlertJob extends JobService {
                     JSONObject a = assets.getJSONObject(i); String id = a.getString("id"), name = a.optString("name", id);
                     JSONObject r = ra.optJSONObject(id); if (r == null) continue;
                     String nb = r.optString("b", ""), ob = b.optString(id, "");
-                    if (!nb.isEmpty()) {
+                    if (!nb.isEmpty() && !partial) {
                         if (!first && cfg.optBoolean("signal", true) && !ob.isEmpty() && !ob.equals(nb) && important(ob, nb))
                             out.add(new Alert(4, "sg:" + id + nb, "Señal de " + name + ": " + label(nb),
                                     "Antes: " + label(ob) + ". Es orientativa; mira el porqué en la app.", id));
@@ -235,7 +247,7 @@ public class AlertJob extends JobService {
                     }
                     JSONObject in = r.optJSONObject("ins");
                     if (in != null) {
-                        int buys = in.optInt("buys", 0), was = ins.optInt(id, -1);
+                        int buys = in.has("big") ? in.optInt("big", 0) : in.optInt("buys", 0), was = ins.optInt(id, -1);
                         if (!first && cfg.optBoolean("ins", true) && was >= 0 && buys > was)
                             out.add(new Alert(3, "in:" + id + buys, name + ": un directivo ha comprado acciones",
                                     "Compras de directivos con su dinero (últimos 4 meses): " + buys + ". Suele ser buena señal, no una garantía.", id));
@@ -255,14 +267,20 @@ public class AlertJob extends JobService {
         // 2b) Resumen semanal: el domingo a partir de las 18:00, una vez por semana.
         try {
             if (cfg.optBoolean("week", true) && now.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY && hour >= 18 && !today.equals(st.optString("wk")) && allowed(c)) {
-                double tot = 0, delta = 0; String best = null, worst = null; double bestCh = -1e9, worstCh = 1e9; int n = 0;
+                double tot = 0, delta = 0; String best = null, worst = null; double bestCh = -1e9, worstCh = 1e9; int n = 0, miss = 0; Map<String, Object[]> fxw = new HashMap<>();
                 for (int i = 0; i < assets.length(); i++) {
                     JSONObject a = assets.getJSONObject(i);
-                    double q = a.optDouble("q", 0), fx = a.optDouble("fx", 0); String sym = a.optString("sym");
-                    if (!(q > 0) || !(fx > 0) || sym.isEmpty()) continue;
-                    double[] w; try { w = week(sym); } catch (Exception e) { continue; }
-                    if (w == null) continue;
-                    double ch = w[0] / w[1] - 1; tot += q * fx * w[0]; delta += q * fx * (w[0] - w[1]); n++;
+                    double q = a.optDouble("q", 0); String sym = a.optString("sym");
+                    if (!(q > 0) || sym.isEmpty()) continue;
+                    // En euros con el cambio de ahora y el de hace una semana: también cuenta lo que se ha movido la moneda.
+                    double p1, p0;
+                    try {
+                        Object[] w = week(sym); if (w == null) { miss++; continue; }
+                        String[] cb = base((String) w[2]); double f1 = 1, f0 = 1;
+                        if (!cb[0].equals("EUR")) { Object[] f = fxw.get(cb[0]); if (f == null) { f = week("EUR" + cb[0] + "=X"); if (f == null) { miss++; continue; } fxw.put(cb[0], f); } f1 = (Double) f[0]; f0 = (Double) f[1]; }
+                        double div = Double.parseDouble(cb[1]); p1 = (Double) w[0] / f1 / div; p0 = (Double) w[1] / f0 / div;
+                    } catch (Exception e) { miss++; continue; }
+                    double ch = p1 / p0 - 1; tot += q * p1; delta += q * (p1 - p0); n++;
                     String nm = a.optString("name", sym);
                     if (ch > bestCh) { bestCh = ch; best = nm; } if (ch < worstCh) { worstCh = ch; worst = nm; }
                 }
@@ -270,9 +288,10 @@ public class AlertJob extends JobService {
                     double base = tot - delta, r = base > 0 ? delta / base : 0;
                     List<String> lines = new ArrayList<>();
                     lines.add("Tu cartera: " + (delta >= 0 ? "+" : "−") + fmt(Math.abs(delta)) + " € (" + pct(r) + ")");
-                    try { double[] wi = week("VWCE.DE"); if (wi != null) lines.add("FTSE All-World: " + pct(wi[0] / wi[1] - 1)); } catch (Exception e) {}
+                    try { Object[] wi = week("VWCE.DE"); if (wi != null) lines.add("FTSE All-World: " + pct((Double) wi[0] / (Double) wi[1] - 1)); } catch (Exception e) {}
                     if (best != null) lines.add("Mejor: " + best + " " + pct(bestCh));
                     if (worst != null && !worst.equals(best)) lines.add("Peor: " + worst + " " + pct(worstCh));
+                    if (miss > 0) lines.add("Sin datos de " + miss + (miss == 1 ? " activo" : " activos") + ": no están en la suma");
                     Calendar wk = (Calendar) now.clone(); wk.add(Calendar.DAY_OF_MONTH, 7); String lim = df.format(wk.getTime());
                     if (evs != null) { int k = 0; for (int i = 0; i < evs.length() && k < 3; i++) { JSONObject e = evs.getJSONObject(i); String d = e.optString("date");
                         if (d.compareTo(today) > 0 && d.compareTo(lim) <= 0) { lines.add("Próxima semana (" + d.substring(8) + "/" + d.substring(5, 7) + "): " + e.optString("title")); k++; } } }
@@ -356,7 +375,53 @@ public class AlertJob extends JobService {
     }
 
     // ---------- Red ----------
-    /** [precio, cierre del día anterior] desde Yahoo. */
+    /** Moneda base y divisor: los peniques (GBp) son libras entre 100. */
+    static String[] base(String ccy) {
+        if (ccy.equals("GBp") || ccy.equals("GBX")) return new String[]{"GBP", "100"};
+        if (ccy.equals("ZAc")) return new String[]{"ZAR", "100"};
+        if (ccy.equals("ILA")) return new String[]{"ILS", "100"};
+        return new String[]{ccy, "1"};
+    }
+
+    /**
+     * Precio en euros como en la app: {precio, variación del día, hora (s), 1 si es de LS Exchange}.
+     * Se usa el de LS Exchange (Trade Republic) salvo que el de su bolsa de origen sea más de 20 minutos más reciente.
+     */
+    static double[] euro(Object[] q, String ls, Map<String, Object[]> qc) {
+        try {
+            String[] b = base((String) q[2]); double f1 = 1, f0 = 1, div = Double.parseDouble(b[1]);
+            if (b[0].isEmpty()) return null;
+            if (!b[0].equals("EUR")) {
+                String fs = "EUR" + b[0] + "=X"; Object[] f = qc.get(fs);
+                if (f == null) { f = quote(fs); if (f == null) return null; qc.put(fs, f); }
+                f1 = (Double) f[0]; f0 = (Double) f[1] > 0 ? (Double) f[1] : f1;
+            }
+            double px = (Double) q[0] / f1 / div, prev = (Double) q[1] / f0 / div; long t = (Long) q[3];
+            if (ls != null && !ls.isEmpty() && !ls.equals("0")) try {
+                String key = "ls:" + ls; Object[] l = qc.get(key);
+                if (l == null) { l = lsQuote(ls); if (l != null) qc.put(key, l); }
+                if (l != null && (Long) l[2] >= t - 1200) return new double[]{(Double) l[0], (Double) l[1] > 0 ? (Double) l[0] / (Double) l[1] - 1 : Double.NaN, (Long) l[2], 1};
+            } catch (Exception e) { /* sin LS: vale el de su bolsa */ }
+            return new double[]{px, prev > 0 ? px / prev - 1 : Double.NaN, t, 0};
+        } catch (Exception e) { return null; }
+    }
+
+    /** {último precio en euros, cierre anterior, hora real en segundos} de LS Exchange. Sus horas vienen en hora de Berlín como si fueran UTC. */
+    static Object[] lsQuote(String id) throws Exception {
+        JSONObject j = new JSONObject(get("https://www.ls-tc.de/_rpc/json/instrument/chart/dataForInstrument?container=chart1&instrumentId=" + java.net.URLEncoder.encode(id, "UTF-8") + "&marketId=1&quotetype=mid&series=intraday&localeId=2"));
+        JSONArray d = j.getJSONObject("series").getJSONObject("intraday").getJSONArray("data");
+        for (int i = d.length() - 1; i >= 0; i--) {
+            JSONArray p = d.getJSONArray(i); double px = p.optDouble(1, 0); if (!(px > 0)) continue;
+            long ms = p.getLong(0); TimeZone tz = TimeZone.getTimeZone("Europe/Berlin");
+            long real = ms - tz.getOffset(ms - tz.getOffset(ms));
+            double prev = 0; JSONObject info = j.optJSONObject("info"); JSONArray pl = info == null ? null : info.optJSONArray("plotlines");
+            if (pl != null) for (int k = 0; k < pl.length(); k++) if ("previousDay".equals(pl.getJSONObject(k).optString("id"))) prev = pl.getJSONObject(k).optDouble("value", 0);
+            return new Object[]{px, prev, real / 1000};
+        }
+        return null;
+    }
+
+    /** [precio, cierre del día anterior, moneda, hora] desde Yahoo. */
     static Object[] quote(String sym) throws Exception {
         JSONObject res = new JSONObject(get("https://query1.finance.yahoo.com/v8/finance/chart/" + java.net.URLEncoder.encode(sym, "UTF-8") + "?range=5d&interval=1d"))
                 .getJSONObject("chart").getJSONArray("result").getJSONObject(0);
@@ -366,18 +431,19 @@ public class AlertJob extends JobService {
         JSONArray t = res.optJSONArray("timestamp");
         JSONArray cl = res.getJSONObject("indicators").getJSONArray("quote").getJSONObject(0).optJSONArray("close");
         double prev = 0;
+        long when = meta.optLong("regularMarketTime", t != null && t.length() > 0 ? t.getLong(t.length() - 1) : 0);
         if (t != null && cl != null) {
             SimpleDateFormat d = new SimpleDateFormat("yyyy-MM-dd", Locale.US); d.setTimeZone(TimeZone.getTimeZone("UTC"));
-            String cur = d.format(new Date(meta.optLong("regularMarketTime", t.getLong(t.length() - 1)) * 1000));
+            String cur = d.format(new Date(when * 1000));
             for (int i = t.length() - 1; i >= 0; i--) {
                 if (d.format(new Date(t.getLong(i) * 1000)).compareTo(cur) < 0 && !cl.isNull(i)) { prev = cl.getDouble(i); break; }
             }
         }
-        return new Object[]{px, prev, meta.optString("currency", "")};
+        return new Object[]{px, prev, meta.optString("currency", ""), when};
     }
 
-    /** [precio ahora, cierre de hace una semana] desde Yahoo. */
-    static double[] week(String sym) throws Exception {
+    /** [precio ahora, cierre de hace una semana, moneda] desde Yahoo. */
+    static Object[] week(String sym) throws Exception {
         JSONObject res = new JSONObject(get("https://query1.finance.yahoo.com/v8/finance/chart/" + java.net.URLEncoder.encode(sym, "UTF-8") + "?range=1mo&interval=1d"))
                 .getJSONObject("chart").getJSONArray("result").getJSONObject(0);
         double px = res.getJSONObject("meta").optDouble("regularMarketPrice", Double.NaN);
@@ -386,7 +452,7 @@ public class AlertJob extends JobService {
         if (Double.isNaN(px) || t == null || cl == null) return null;
         long lim = System.currentTimeMillis() / 1000 - 7 * 86400; double ref = 0;
         for (int i = 0; i < t.length(); i++) { if (t.getLong(i) <= lim && !cl.isNull(i)) ref = cl.getDouble(i); }
-        return ref > 0 ? new double[]{px, ref} : null;
+        return ref > 0 ? new Object[]{px, ref, res.getJSONObject("meta").optString("currency", "")} : null;
     }
 
     static String get(String url) throws Exception {

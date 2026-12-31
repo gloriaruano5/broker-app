@@ -35,15 +35,16 @@ const lines = [`Diario ${today} · miedo y codicia bolsa ${row.fg.stocks ?? '–
 for (const a of DEFAULT_ASSETS) {
   const out = {};
   const h = await history(a);
-  const n = await news(a.news, 14).catch(() => []);
+  let n = await news(a.news, 14).catch(() => []);
+  if (!n.length) { await new Promise(r => setTimeout(r, 1500)); n = await news(a.news, 14).catch(() => []); } // a veces Google Noticias falla: un segundo intento
   const s = a.sec && sec ? sec.assets[a.sec] : null;
   const funds = a.sec && sec && sec.funds ? sec.funds.positions[a.sec] || [] : [];
   const ns = A.newsSentiment(n);
   out.news = { n: n.length, avg: ns ? r2(ns.avg) : null, imp: A.importantNews(n, 5).length };
   if (s) {
-    const since = Date.now() - 120 * 86400000; let buys = 0, sells = 0;
-    for (const f of s.insiders || []) if (new Date(f.date).getTime() >= since) for (const tx of f.tx || []) { if (tx.code === 'P') buys++; if (tx.code === 'S') sells++; }
-    out.ins = { buys, sells };
+    const since = Date.now() - 120 * 86400000; let buys = 0, sells = 0, val = 0;
+    for (const f of s.insiders || []) if (new Date(f.date).getTime() >= since) for (const tx of f.tx || []) { if (tx.code === 'P') { buys++; val += (tx.shares || 0) * (tx.price || 0); } if (tx.code === 'S') sells++; }
+    out.ins = { buys, sells, big: val >= 50000 ? buys : 0 }; // big: compras que suman un importe serio (las que avisa el móvil)
   }
   if (funds.length) out.funds = { up: funds.filter(f => f.status === 'nueva' || f.status === 'aumenta').length, down: funds.filter(f => f.status === 'reduce' || f.status === 'vende todo').length };
   const ld = await leading(a);
@@ -59,6 +60,9 @@ for (const a of DEFAULT_ASSETS) {
   row.assets[a.id] = out;
   lines.push(`${a.name}: ${out.px != null ? `${out.px} (${out.src}) señal ${out.b} ${out.score} [técnica ${out.tech}]` : 'sin precio (' + out.err + ')'} · noticias ${out.news.n} tono ${out.news.avg ?? '–'}`);
 }
+
+// Sin una sola noticia en ningún activo: ha fallado la fuente, no es que no haya. La señal de hoy está incompleta y el móvil no la compara.
+if (Object.values(row.assets).every(x => !x.news.n)) { row.partial = true; lines.push('AVISO: sin noticias en ningún activo; diario marcado como incompleto.'); }
 
 // Un archivo por año, una línea por día (si se repite el día, se sustituye).
 const file = new URL(`../data/diario/${today.slice(0, 4)}.jsonl`, import.meta.url);

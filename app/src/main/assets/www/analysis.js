@@ -40,13 +40,19 @@
     return null;
   }
 
-  function volatility(closes, n = 60) {
+  /** Días al año en que cotiza: las criptos, todos; la bolsa, unos 252. Se cuenta con las fechas. */
+  function perYear(t) {
+    if (!t || t.length < 40) return 252;
+    const n = Math.min(t.length - 1, 250), yrs = (t[t.length - 1] - t[t.length - 1 - n]) / (365.25 * 86400);
+    return yrs > 0 && n / yrs > 300 ? 365 : 252;
+  }
+  function volatility(closes, n = 60, ppy = 252) {
     const r = [];
     for (let i = Math.max(1, closes.length - n); i < closes.length; i++) r.push(Math.log(closes[i] / closes[i - 1]));
     if (r.length < 5) return null;
     const m = r.reduce((a, b) => a + b, 0) / r.length;
     const v = r.reduce((a, b) => a + (b - m) ** 2, 0) / (r.length - 1);
-    return Math.sqrt(v * 252);
+    return Math.sqrt(v * ppy);
   }
 
   // Sentimiento sencillo de titulares (español e inglés). Devuelve -1..1.
@@ -60,9 +66,11 @@
     'fall', 'falls', 'drop', 'drops', 'plunge', 'plunges', 'slump', 'tumble', 'miss', 'misses', 'downgrade', 'downgrades',
     'bearish', 'weak', 'loss', 'losses', 'lawsuit', 'probe', 'fine', 'ban', 'tariff', 'tariffs', 'sanction', 'sanctions',
     'war', 'fear', 'risk', 'sell', 'selloff', 'sell-off', 'crash', 'bubble', 'cut', 'cuts', 'layoffs', 'warning'];
-  const GEO = ['guerra', 'aranceles', 'sanciones', 'taiwán', 'taiwan', 'china', 'rusia', 'ucrania', 'israel', 'irán', 'iran',
-    'opep', 'opec', 'exportación', 'export', 'restricciones', 'tariff', 'sanction', 'war', 'elecciones', 'election',
-    'reserva federal', 'fed', 'bce', 'tipos de interés', 'inflación', 'inflation', 'rates', 'geopolític', 'conflicto'];
+  // Palabras completas (con «*» al final, también sus derivados): así «war» no salta con «software» ni «ban» con «banco».
+  const wordsRe = L => new RegExp('(?<![\\p{L}\\p{N}])(?:' + L.map(w => w.endsWith('*') ? w.slice(0, -1) + '\\p{L}*' : w).join('|') + ')(?![\\p{L}\\p{N}])', 'iu');
+  const GEO = wordsRe(['guerra*', 'arancel*', 'sancion*', 'sanción', 'taiwán', 'taiwan*', 'china', 'chino', 'china', 'chinos', 'chinas', 'chinese', 'rusia', 'ruso', 'rusa', 'rusos', 'russia*', 'ucrani*', 'ukrain*', 'israel*', 'irán', 'iran*', 'iraní*',
+    'opep\\+?', 'opec\\+?', 'exportación', 'exportaciones', 'export', 'exports', 'restriccion*', 'restricción', 'tariff*', 'sanction*', 'war', 'wars', 'elecciones', 'election*',
+    'reserva federal', 'fed', 'bce', 'ecb', 'tipos de interés', 'inflación', 'inflation', 'interest rate*', 'geopol*', 'conflicto*']);
 
   function headlineScore(title) {
     const t = ' ' + title.toLowerCase().replace(/[.,:;!?¡¿"'()«»]/g, ' ') + ' ';
@@ -72,8 +80,7 @@
     return Math.max(-1, Math.min(1, s / 2));
   }
   function isGeo(title) {
-    const t = title.toLowerCase();
-    return GEO.some(w => t.includes(w));
+    return GEO.test(title);
   }
 
   function newsSentiment(items) {
@@ -129,7 +136,7 @@
     const m = {
       last, sma50: s50[c.length - 1], sma200: s200[c.length - 1], rsi: r[c.length - 1],
       ch1w: changeSince(t, c, 7), ch1m: changeSince(t, c, 30), ch3m: changeSince(t, c, 91),
-      ch1y: changeSince(t, c, 365), vol: volatility(c)
+      ch1y: changeSince(t, c, 365), vol: volatility(c, 60, perYear(t))
     };
     // Máximo y mínimo de 52 semanas.
     const yStart = t[t.length - 1] - 365 * 86400;
@@ -146,7 +153,7 @@
     // Si la app pasa el cambio (extra.fxEur), se muestran en euros, como el precio del resto de la app.
     const fxE = extra.fxEur > 0 ? extra.fxEur : null;
     const cur = (daily.meta && daily.meta.currency) || '', sym = fxE || cur === 'EUR' ? ' €' : { USD: ' $', GBP: ' £', GBp: ' p', JPY: ' ¥' }[cur] || (cur ? ' ' + cur : '');
-    const fmtP = v => { const x = v * (fxE || 1); return (x >= 100 ? x.toFixed(0) : x.toFixed(2)).replace('.', ',') + sym; };
+    const fmtP = v => { const x = v * (fxE || 1); return (x >= 1000 ? x.toFixed(0) : x.toFixed(2)).replace('.', ',') + sym; };
     const lv = v => v == null ? '' : ` (${fmtP(v)})`;
     if (m.sma200) {
       cats.add('tendencia');
@@ -212,7 +219,9 @@
           if (tx.code === 'S') { sells++; sellVal += (tx.shares || 0) * (tx.price || 0); }
         }
       }
-      if (buys > 0) add(1, `Directivos han comprado acciones en el mercado en los últimos 4 meses (${buys} compras, ${money(buyVal)}). Es una de las señales más fiables.`);
+      // Solo cuenta como señal un importe serio: comprar unos miles de dólares no dice nada.
+      if (buys > 0 && buyVal < 50000) reasons.push({ pts: 0, kind: 'y', text: `Hay ${buys} ${buys === 1 ? 'compra' : 'compras'} de directivos en 4 meses, pero de poco importe (${money(buyVal)}): no se tiene en cuenta.` });
+      if (buys > 0 && buyVal >= 50000) add(1, `Directivos han comprado acciones en el mercado en los últimos 4 meses (${buys} compras, ${money(buyVal)}). Es una de las señales más fiables.`);
       if (sells > 0 && sellVal > 5 * Math.max(buyVal, 1) && sellVal > 20e6)
         add(-0.5, `Directivos han vendido ${money(sellVal)} en los últimos 4 meses. Muchas ventas son planificadas, pero es un dato a vigilar.`);
       else if (sells > 0) reasons.push({ pts: 0, kind: 'y', text: `Hay ${sells} ventas de directivos en 4 meses (${money(sellVal)}), habitual por planes de retribución.` });
@@ -242,13 +251,14 @@
         else if (val.growth < 0) add(-0.5, `Las ventas caen un ${pct(-val.growth)} interanual.`);
         else reasons.push({ pts: 0, kind: 'y', text: `Las ventas crecen un ${pct(val.growth)} interanual.` });
       }
-      if (val.peg != null) reasons.push({ pts: 0, kind: val.peg < 1 ? 'g' : val.peg > 3 ? 'r' : 'y', text: `PEG (PER dividido por crecimiento) de ${val.peg.toFixed(1)}: ${val.peg < 1 ? 'precio razonable para lo que crece' : val.peg > 3 ? 'se paga mucho por cada punto de crecimiento' : 'moderado'}.` });
+      if (val.peg != null) reasons.push({ pts: 0, kind: val.peg < 1 ? 'g' : val.peg > 3 ? 'r' : 'y', text: `PEG (PER dividido por crecimiento) de ${val.peg.toFixed(1).replace('.', ',')}: ${val.peg < 1 ? 'precio razonable para lo que crece' : val.peg > 3 ? 'se paga mucho por cada punto de crecimiento' : 'moderado'}.` });
     }
     const rules = extra.rules;
     if (rules) {
-      if (rules.buyBelow && last <= rules.buyBelow) alerts.push({ kind: 'g', text: `Ha bajado de tu precio de compra objetivo (${rules.buyBelow}).` });
-      if (rules.sellAbove && last >= rules.sellAbove) alerts.push({ kind: 'g', text: `Ha alcanzado tu precio objetivo de venta (${rules.sellAbove}).` });
-      if (rules.stopBelow && last <= rules.stopBelow) alerts.push({ kind: 'r', text: `Ha caído por debajo de tu precio de salida (${rules.stopBelow}).` });
+      const lp = v => String(v).replace('.', ',') + (cur === 'EUR' ? ' €' : cur ? ' ' + cur : ''); // tus reglas están en la moneda del activo
+      if (rules.buyBelow && last <= rules.buyBelow) alerts.push({ kind: 'g', text: `Ha bajado de tu precio de compra objetivo (${lp(rules.buyBelow)}).` });
+      if (rules.sellAbove && last >= rules.sellAbove) alerts.push({ kind: 'g', text: `Ha alcanzado tu precio objetivo de venta (${lp(rules.sellAbove)}).` });
+      if (rules.stopBelow && last <= rules.stopBelow) alerts.push({ kind: 'r', text: `Ha caído por debajo de tu precio de salida (${lp(rules.stopBelow)}).` });
     }
     if (extra.filings && extra.filings.length) {
       const week = Date.now() - 8 * 86400000;
@@ -350,19 +360,19 @@
   }
 
   function pct(x) { return (x * 100).toFixed(0) + '%'; }
-  function signed(x) { return (x >= 0 ? '+' : '') + (x * 100).toFixed(1) + '%'; }
+  function signed(x) { return (x >= 0 ? '+' : '') + (x * 100).toFixed(1).replace('.', ',') + '%'; }
   function money(v) {
-    if (v >= 1e9) return (v / 1e9).toFixed(1) + ' mil M$';
-    if (v >= 1e6) return (v / 1e6).toFixed(1) + ' M$';
+    if (v >= 1e9) return (v / 1e9).toFixed(1).replace('.', ',') + ' mil M$';
+    if (v >= 1e6) return (v / 1e6).toFixed(1).replace('.', ',') + ' M$';
     if (v >= 1e3) return (v / 1e3).toFixed(0) + ' mil $';
     return v.toFixed(0) + ' $';
   }
 
-  const IMPACT = ['resultados', 'beneficio', 'ingresos', 'previsiones', 'guidance', 'earnings', 'revenue', 'forecast', 'outlook',
-    'adquisición', 'acquisition', 'compra de', 'fusión', 'merger', 'dividendo', 'dividend', 'recompra', 'buyback', 'investigación',
-    'probe', 'demanda', 'lawsuit', 'multa', 'sanción', 'arancel', 'tariff', 'export', 'prohib', 'ban', 'ceo', 'dimite', 'resign',
-    'rebaja', 'downgrade', 'mejora la recomendación', 'upgrade', 'precio objetivo', 'price target', 'contrato', 'contract', 'acuerdo',
-    'deal', 'quiebra', 'bankrupt', 'regulación', 'regulator', 'sec ', 'etf', 'hackeo', 'hack', 'récord', 'record', 'split'];
+  const IMPACT = wordsRe(['resultados', 'beneficio*', 'ingresos', 'previsión', 'previsiones', 'guidance', 'earnings', 'revenue*', 'forecast*', 'outlook',
+    'adquisición', 'adquisiciones', 'adquier*', 'acquisition*', 'acquire*', 'compra de', 'fusión', 'merger*', 'dividend*', 'recompra*', 'buyback*', 'investigación',
+    'probe*', 'demandad*', 'demanda colectiva', 'demanda contra', 'lawsuit*', 'multa*', 'sanción', 'sanciones', 'arancel*', 'tariff*', 'export*', 'prohíb*', 'prohib*', 'ban', 'bans', 'banned', 'ceo', 'dimite*', 'dimisión', 'resign*',
+    'rebaja*', 'downgrade*', 'mejora la recomendación', 'upgrade*', 'precio objetivo', 'price target*', 'contrato*', 'contract', 'contracts', 'acuerdo*',
+    'deal', 'deals', 'quiebra*', 'bankrupt*', 'regulación', 'regulador*', 'regulator*', 'sec', 'etf', 'etfs', 'hackeo*', 'hack', 'hacked', 'récord*', 'record', 'split', 'splits']);
   /** Solo los titulares que cambian algo: hechos con impacto o tono fuerte, sin repeticiones. */
   function importantNews(items, max = 5) {
     if (!items) return [];
@@ -372,10 +382,10 @@
     for (const n of items) {
       if (n.date < week) continue;
       const t = n.title.toLowerCase();
-      const impact = IMPACT.some(w => t.includes(w));
+      const impact = IMPACT.test(t);
       const sc = headlineScore(n.title);
       if (!impact && Math.abs(sc) < 0.5) continue;
-      const words = new Set(t.split(/\W+/).filter(w => w.length > 3));
+      const words = new Set(t.split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 3));
       if (seen.some(s => [...words].filter(w => s.has(w)).length >= Math.min(4, words.size * 0.5))) continue;
       seen.push(words);
       out.push({ ...n, score: sc });
@@ -535,7 +545,7 @@
     const n = c.length - 1, s50 = sma(c, 50)[n], s200 = sma(c, 200)[n], up = c[n] > s200, g = s50 > s200;
     return up && g ? 'alcista' : !up && !g ? 'bajista' : 'lateral';
   }
-  const api = { pinnedPrice, dealNews, dealFiling, DEAL_FORMS, regimeOf, backtest, backtestVerdict, bucketOf, BUCKETS, priceRanges, historicalOdds, importantNews, sma, rsi, changeSince, volatility, headlineScore, isGeo, newsSentiment, evaluate, signed };
+  const api = { pinnedPrice, dealNews, dealFiling, DEAL_FORMS, regimeOf, backtest, backtestVerdict, bucketOf, BUCKETS, priceRanges, historicalOdds, importantNews, sma, rsi, changeSince, volatility, perYear, headlineScore, isGeo, newsSentiment, evaluate, signed };
   root.Analysis = api;
   if (typeof module !== 'undefined') module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -79,7 +79,7 @@
     const a = Math.abs(v), d = a >= 1000 ? 2 : a >= 1 ? 2 : a >= 0.01 ? 4 : 6;
     return v.toLocaleString('es-ES', { minimumFractionDigits: d, maximumFractionDigits: d });
   }
-  function bigv(v) { if (!v) return '0'; const a = Math.abs(v); return a >= 1e9 ? (v / 1e9).toFixed(2) + ' mil M' : a >= 1e6 ? (v / 1e6).toFixed(2) + ' M' : a >= 1e3 ? (v / 1e3).toFixed(1) + ' K' : v.toFixed(0); }
+  function bigv(v) { if (!v) return '0'; const a = Math.abs(v); return a >= 1e9 ? (v / 1e9).toFixed(2).replace('.', ',') + ' mil M' : a >= 1e6 ? (v / 1e6).toFixed(2).replace('.', ',') + ' M' : a >= 1e3 ? (v / 1e3).toFixed(1).replace('.', ',') + ' K' : v.toFixed(0); }
   const sp = (color, txt) => `<span style="color:${color}">${txt}</span>`;
 
   /**
@@ -205,15 +205,15 @@
       const ch = k > 0 ? c[k] / c[k - 1] - 1 : 0, amp = l[k] ? h[k] / l[k] - 1 : 0;
       const colr = ch >= 0 ? COL.up : COL.down;
       let s = `<div><b>${dateFmt(t[k])}</b>${opts.currency ? ' · ' + opts.currency : ''}</div>`;
-      s += `<div>A ${sp(colr, fmt(o[k]))} M ${sp(colr, fmt(h[k]))} m ${sp(colr, fmt(l[k]))} C ${sp(colr, fmt(c[k]))} ${sp(colr, (ch >= 0 ? '+' : '') + (ch * 100).toFixed(2) + '%')} <span class="muted">rango ${(amp * 100).toFixed(2)}%</span></div>`;
-      if (opts.alt) { const x = opts.alt(t[k] - off, c[k]); if (x && isFinite(x.v)) s += `<div>${sp(COL.cost, `Precio real en Trade Republic: ${fmt(x.v)} ${x.ccy || '€'}`)}</div>`; }
-      if (opts.cost) { const r = c[k] / opts.cost - 1; s += `<div>${sp(COL.cost, 'Frente a tu compra: ' + (r >= 0 ? '+' : '') + (r * 100).toFixed(1) + '%')}</div>`; }
+      s += `<div>A ${sp(colr, fmt(o[k]))} M ${sp(colr, fmt(h[k]))} m ${sp(colr, fmt(l[k]))} C ${sp(colr, fmt(c[k]))} ${sp(colr, (ch >= 0 ? '+' : '') + (ch * 100).toFixed(2).replace('.', ',') + '%')} <span class="muted">rango ${(amp * 100).toFixed(2).replace('.', ',')}%</span></div>`;
+      if (opts.alt) { const x = opts.alt(t[k] - off, c[k]); if (x && isFinite(x.v)) s += `<div>${sp(COL.cost, `Precio real del fondo ese día: ${fmt(x.v)} ${x.ccy || '€'}`)}</div>`; }
+      if (opts.cost) { const r = c[k] / opts.cost - 1; s += `<div>${sp(COL.cost, 'Frente a tu compra: ' + (r >= 0 ? '+' : '') + (r * 100).toFixed(1).replace('.', ',') + '%')}</div>`; }
       const ex = [];
       if (ind.ma) ex.push(ind.ma.map(m => sp(m.col, `MA(${m.p}) ${fmt(m.v[k])}`)).join(' '));
       if (ind.ema) ex.push(ind.ema.map(m => sp(m.col, `EMA(${m.p}) ${fmt(m.v[k])}`)).join(' '));
       if (ind.boll) ex.push(sp(COL.boll, `BOLL ${fmt(ind.boll.mid[k])} · sup ${fmt(ind.boll.up[k])} · inf ${fmt(ind.boll.lo[k])}`));
       if (ind.sar) ex.push(sp(COL.sar, `SAR ${fmt(ind.sar[k])} ${ind.sar[k] != null ? (ind.sar[k] < c[k] ? '(alcista)' : '(bajista)') : ''}`));
-      if (lastTrend) ex.push(sp(COL.trend, `Tendencia del tramo visible: ${(lastTrend.slopePerBar * 100 >= 0 ? '+' : '')}${(lastTrend.slopePerBar * 100).toFixed(2)}% por vela`));
+      if (lastTrend) ex.push(sp(COL.trend, `Tendencia del tramo visible: ${(lastTrend.slopePerBar * 100 >= 0 ? '+' : '')}${(lastTrend.slopePerBar * 100).toFixed(2).replace('.', ',')}% por vela`));
       legEl.innerHTML = s + (ex.length ? `<div>${ex.join('<br>')}</div>` : '');
       if (volLeg) volLeg.innerHTML = `Vol: ${sp(c[k] >= o[k] ? COL.up : COL.down, bigv(v[k]))} ${sp(COL.ma1, 'MA(5) ' + bigv(volMa5[k]))} ${sp(COL.ma3, 'MA(10) ' + bigv(volMa10[k]))}`;
       if (subLeg && subInd) {

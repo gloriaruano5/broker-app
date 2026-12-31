@@ -43,7 +43,7 @@
       if (r.gainEur == null || r.gainEur >= 0) continue;
       const t = Date.parse(r.date);
       const rebuy = buys.some(b => Math.abs(Date.parse(b.date) - t) <= 61 * DAY && !r.lots.some(l => l.date === b.date));
-      if (rebuy) r.washRisk = true;
+      if (rebuy && a.type !== 'Cripto') r.washRisk = true; // a las criptos no se les aplica (no son valores homogéneos), según el criterio actual de Hacienda
     }
     const qty = lots.reduce((s, l) => s + l.qty, 0);
     const costLocal = lots.reduce((s, l) => s + l.qty * l.price, 0);
@@ -68,17 +68,19 @@
   // ---------- Series ----------
   const dkey = ts => new Date(ts * 1000).toISOString().slice(0, 10);
 
-  /** Rentabilidades diarias alineadas por fecha (solo días en que cotizan todos). */
+  /** Rentabilidades diarias alineadas por fecha (solo días en que cotizan todos).
+   *  Los activos que empezaron a cotizar hace poco se dejan fuera (short): si no, recortarían el periodo de todos los demás. */
   function alignReturns(series, days = 365) {
-    const ids = Object.keys(series).filter(id => series[id] && series[id].c.length > 30);
-    if (!ids.length) return { ids: [], dates: [], rets: {} };
+    const cutoff = new Date(Date.now() - days * DAY).toISOString().slice(0, 10), late = new Date(Date.now() - (days - 45) * DAY).toISOString().slice(0, 10);
+    const all = Object.keys(series).filter(id => series[id] && series[id].c.length > 30);
+    const short = all.filter(id => dkey(series[id].t[0]) > late), ids = all.filter(id => !short.includes(id));
+    if (!ids.length) return { ids: [], dates: [], rets: {}, short };
     const maps = {};
     for (const id of ids) {
       const s = series[id]; const m = new Map();
       for (let i = 0; i < s.t.length; i++) m.set(dkey(s.t[i]), s.c[i]);
       maps[id] = m;
     }
-    const cutoff = new Date(Date.now() - days * DAY).toISOString().slice(0, 10);
     let dates = [...maps[ids[0]].keys()].filter(d => d >= cutoff);
     for (const id of ids.slice(1)) dates = dates.filter(d => maps[id].has(d));
     dates.sort();
@@ -87,7 +89,16 @@
       rets[id] = [];
       for (let i = 1; i < dates.length; i++) rets[id].push(maps[id].get(dates[i]) / maps[id].get(dates[i - 1]) - 1);
     }
-    return { ids, dates, rets };
+    return { ids, dates, rets, short };
+  }
+  /** Correlación entre dos activos con los días en que cotizan los dos (null si hay menos de 60). */
+  function pairCorrelation(a, b, days = 365) {
+    if (!a || !b) return null;
+    const cut = Date.now() / 1000 - days * 86400, m = new Map(); for (let i = 0; i < b.t.length; i++) if (b.t[i] >= cut) m.set(dkey(b.t[i]), b.c[i]);
+    const x = [], y = []; for (let i = 0; i < a.t.length; i++) { const v = m.get(dkey(a.t[i])); if (v != null) { x.push(a.c[i]); y.push(v); } }
+    if (x.length < 60) return null;
+    const r = v => v.slice(1).map((z, i) => z / v[i] - 1);
+    return correlation(r(x), r(y));
   }
 
   function correlation(x, y) {
@@ -131,7 +142,9 @@
     const curve = [1]; pr.forEach(r => curve.push(curve[curve.length - 1] * (1 + r)));
     const sd = stdev(pr);
     const sorted = pr.slice().sort((a, b) => a - b);
-    return { vol: sd * Math.sqrt(252), maxDD: maxDrawdown(curve).dd, ret: curve[curve.length - 1] - 1,
+    // Días reales por año entre las fechas comunes (con criptos y bolsas de varios países no son 252).
+    const yrs = (Date.parse(aligned.dates[n]) - Date.parse(aligned.dates[0])) / (365.25 * DAY), ppy = yrs > 0 ? n / yrs : 252;
+    return { vol: sd * Math.sqrt(ppy), months: Math.round(yrs * 12), maxDD: maxDrawdown(curve).dd, ret: curve[curve.length - 1] - 1,
       worstDay: sorted[0], var95: sorted[Math.floor(sorted.length * 0.05)], days: n };
   }
 
@@ -152,20 +165,41 @@
     return w;
   }
 
+  /**
+   * Divisiones de acciones (splits): Yahoo ajusta los precios antiguos, pero el beneficio por acción de las cuentas viejas no.
+   * Se detectan porque el número de acciones (beneficio / BPA) se multiplica de un año a otro. Devuelve {año: por cuánto dividir su BPA}.
+   */
+  function splitFactors(f) {
+    const eps = (f && f.eps) || [], ni = (f && f.netIncome) || [], sh = [];
+    eps.forEach(e => { const n = ni.find(x => x.fy === e.fy); if (n && e.val && n.val / e.val > 0) sh.push([e.fy, n.val / e.val]); });
+    const out = {}; let k = 1;
+    for (let i = sh.length - 1; i >= 0; i--) {
+      if (i < sh.length - 1) { const r = sh[i + 1][1] / sh[i][1], q = Math.round(r); if (r >= 1.8 && Math.abs(r / q - 1) < 0.12) k *= q; }
+      out[sh[i][0]] = k;
+    }
+    return out;
+  }
   /** Valoración a partir de los datos oficiales (BPA de 12 meses) y del historial de precios semanal. */
   function valuation(price, sec, weekly) {
     if (!sec || !sec.ttm || !sec.ttm.eps) return null;
-    const v = { eps: sec.ttm.eps, pe: sec.ttm.eps > 0 ? price / sec.ttm.eps : null, growth: sec.ttm.revenueGrowth, epsGrowth: sec.ttm.epsGrowth, asOf: sec.ttm.end };
+    // Split posterior a las últimas cuentas presentadas: el precio ya está dividido y el BPA todavía no.
+    const filed = sec.nextReport && sec.nextReport.lastFiled ? Date.parse(sec.nextReport.lastFiled) / 1000 : null;
+    const post = filed && weekly && weekly.splits ? weekly.splits.filter(x => x.t > filed).reduce((k, x) => k * x.r, 1) : 1;
+    // Split a mitad de los 12 meses: la suma mezcla acciones viejas y nuevas y no sirve.
+    const fE = (sec.fundamentals && sec.fundamentals.eps) || [], fN = (sec.fundamentals && sec.fundamentals.netIncome) || [], lE = fE[fE.length - 1], lN = lE && fN.find(x => x.fy === lE.fy);
+    if (lN && lE.val > 0 && lN.val > 0 && sec.ttm.eps > 0 && sec.ttm.netIncome > 0) { const r = (sec.ttm.netIncome / sec.ttm.eps) / (lN.val / lE.val); if (r > 1.5 || r < 0.67) return null; }
+    const eps = sec.ttm.eps / post;
+    const v = { eps, pe: eps > 0 ? price / eps : null, growth: sec.ttm.revenueGrowth, epsGrowth: sec.ttm.epsGrowth, asOf: sec.ttm.end };
     // PER histórico: precio al cierre de cada ejercicio / BPA de ese ejercicio.
-    const hist = [];
-    const epsYears = (sec.fundamentals && sec.fundamentals.eps) || [];
+    const hist = [], sf = splitFactors(sec.fundamentals);
+    const epsYears = fE;
     if (weekly && weekly.t.length) {
       for (const e of epsYears) {
         if (!(e.val > 0)) continue;
         const ts = Date.parse(e.end) / 1000;
         let idx = -1;
         for (let i = 0; i < weekly.t.length; i++) if (weekly.t[i] <= ts) idx = i; else break;
-        if (idx >= 0 && ts - weekly.t[idx] < 20 * 86400) hist.push({ fy: e.fy, pe: weekly.c[idx] / e.val });
+        if (idx >= 0 && ts - weekly.t[idx] < 20 * 86400) hist.push({ fy: e.fy, pe: weekly.c[idx] / (e.val / post / (sf[e.fy] || 1)) });
       }
     }
     v.hist = hist;
@@ -240,7 +274,7 @@
     return ids.filter(id => alloc[id] > 0.5).map(id => ({ id, eur: alloc[id], after: ((current[id] || 0) + alloc[id]) / T, target: target[id] })).sort((x, y) => y.eur - x.eur);
   }
 
-  const api = { contributionPlan, riskWeights, rebalancePlan, position, savingsTax, alignReturns, correlation, maxDrawdown, stdev, portfolioRisk, allocation, concentrationWarnings, valuation, BRACKETS };
+  const api = { contributionPlan, riskWeights, rebalancePlan, position, savingsTax, alignReturns, pairCorrelation, splitFactors, correlation, maxDrawdown, stdev, portfolioRisk, allocation, concentrationWarnings, valuation, BRACKETS };
   root.Portfolio = api;
   if (typeof module !== 'undefined') module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

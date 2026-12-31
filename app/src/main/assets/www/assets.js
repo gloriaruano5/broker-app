@@ -98,7 +98,7 @@ window.MACRO_EVENTS = [
   ['2027-09-15', 'Fed: decisión de tipos (con previsiones)'],
   ['2027-10-27', 'Fed: reunión de estrategia (sin decisión de tipos)'],
   ['2027-10-28', 'BCE: decisión de tipos'],
-  ['2027-11-17', 'Fed: decisión de tipos'],
+  ['2027-11-17', 'Fed: decisión de tipos (con previsiones)'],
   ['2027-12-16', 'BCE: decisión de tipos']
 ];
 
