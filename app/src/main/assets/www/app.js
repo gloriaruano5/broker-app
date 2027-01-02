@@ -23,14 +23,15 @@
     save('assets', assets);
   }
   let settings = Object.assign({ dataRepo: 'gloriaruano5/broker-app', branch: 'main' }, load('settings', {}));
-  // Destiny Tech100: vendido del todo y retirado de la app, con sus órdenes y avisos de precio.
-  if (assets.some(x => x.id === 'dxyz')) {
-    assets.filter(x => x.id === 'dxyz' && x.qty > 0).forEach(x => { (settings.soldNoOps = settings.soldNoOps || []).push({ id: x.id, name: x.name, date: null }); });
-    const syms = ['DXYZ'].concat(assets.filter(x => x.id === 'dxyz').map(x => x.yahoo));
-    assets = assets.filter(x => x.id !== 'dxyz'); save('assets', assets);
+  // Vendidos del todo (confirmado por Gloria): se retiran una sola vez, con sus órdenes, avisos de precio y planes. Si se vuelven a comprar, se añaden como cualquier otro.
+  ['dxyz', 'vst', 'spcx'].filter(id => !(settings.retired || []).includes(id)).forEach(id => {
+    const old = assets.filter(x => x.id === id), syms = [{ dxyz: 'DXYZ', vst: 'VST', spcx: 'SPCX' }[id]].concat(old.map(x => x.yahoo));
+    old.filter(x => x.qty > 0 || (x.ops && x.ops.length)).forEach(x => { const L = settings.soldNoOps || (settings.soldNoOps = []); if (!L.some(y => y.name === x.name)) L.push({ id, name: x.name, date: null }); });
+    if (old.length) { assets = assets.filter(x => x.id !== id); save('assets', assets); }
     ['orders', 'priceAlerts'].forEach(k => { if (settings[k]) settings[k] = settings[k].filter(o => !syms.includes(o.sym)); });
-    save('settings', settings);
-  }
+    if (settings.plans) settings.plans = settings.plans.filter(o => o.id !== id);
+    settings.retired = (settings.retired || []).concat(id); save('settings', settings);
+  });
   const THEMES_BG = [['', 'Azul noche', '#0b1220'], ['negro', 'Negro', '#000000'], ['turquesa', 'Turquesa', '#0b3a42'], ['morado', 'Morado', '#251847'], ['verde', 'Verde', '#112c21'], ['claro', 'Claro', '#eef2f7'], ['rosa', 'Rosa', '#fdeef2'], ['menta', 'Menta', '#e8f7f0'], ['celeste', 'Celeste', '#e7f3fc'], ['lavanda', 'Lavanda', '#f1edfb'], ['crema', 'Crema', '#fbf5e9']];
   function applyTheme() { if (settings.theme) document.documentElement.dataset.theme = settings.theme; else delete document.documentElement.dataset.theme; }
   applyTheme();
@@ -710,7 +711,7 @@
         ev.alerts.forEach(x => alerts.push({ a, ...x })); quickAl[a.id] = new Set(ev.alerts.map(x => x.text));
       } catch (e) {
         missing++;
-        $('#px-' + a.id).innerHTML = '<span class="warn small">sin datos</span>';
+        const px = $('#px-' + a.id); if (px) px.innerHTML = '<span class="warn small">sin datos</span>'; // null si ya se ha cambiado de pantalla
       }
     }));
     if (current.name !== 'cartera') return;
@@ -2620,7 +2621,7 @@
         Object.entries(j.seed).forEach(([id, [v, pc]]) => { const a = assets.find(x => x.id === id); if (a) { a.seed = { valueEur: v, pct: pc / 100, date: j.date }; a.qty = 0; a.ops = []; n++; } });
         persist(); clearCache(); toast(`Cargadas ${n} posiciones`); stack.length = 0; current = { name: 'cartera' }; render(); return;
       }
-      if (!Array.isArray(j.assets)) throw 0; assets = j.assets; settings = Object.assign(settings, j.settings || {}); persist(); save('settings', settings); toast('Importado'); renderSettings(); } catch (e) { toast('El texto no es una copia válida'); } };
+      if (!Array.isArray(j.assets)) throw 0; assets = j.assets; settings = Object.assign(settings, { retired: [] }, j.settings || {}); persist(); save('settings', settings); toast('Importado'); renderSettings(); } catch (e) { toast('El texto no es una copia válida'); } };
     $('#repoBtn').onclick = () => { settings.dataRepo = $('#repo').value.trim(); save('settings', settings); clearCache(); toast('Guardado'); };
     $('#resetBtn').onclick = () => { if (!$('#resetBtn').dataset.sure) { $('#resetBtn').dataset.sure = 1; $('#resetBtn').textContent = 'Toca otra vez para confirmar (se borran tus cantidades)'; return; } assets = window.DEFAULT_ASSETS.map(a => Object.assign({ qty: 0, cost: 0 }, a)); persist(); renderSettings(); };
   }

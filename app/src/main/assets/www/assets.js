@@ -5,7 +5,6 @@
 window.DEFAULT_ASSETS = [
   { id: 'nvda', name: 'NVIDIA', yahoo: 'NVDA', type: 'Acción', sec: 'NVDA', news: 'NVIDIA', themes: ['chips', 'ia', 'china'] },
   { id: 'gold', index: ['GC=F'], indexName: 'el precio del oro en dólares', name: 'Physical Gold USD', yahoo: 'PPFB.DE', type: 'Materia prima', news: 'precio del oro', themes: ['oro', 'fed'], isin: 'IE00B4ND3602', note: 'iShares Physical Gold ETC (PPFB, Xetra, en euros)' },
-  { id: 'vst', name: 'Vistra', yahoo: 'VST', type: 'Acción', sec: 'VST', news: 'Vistra Corp', themes: ['energia', 'ia'] },
   { id: 'water', index: ['PHO'], indexName: 'un fondo de agua parecido (Invesco Water, EE. UU.)', name: 'Global Water USD (Dist)', yahoo: 'IQQQ.DE', type: 'ETF', news: 'agua infraestructura inversión', themes: ['agua'], isin: 'IE00B1TXK627', note: 'iShares Global Water UCITS ETF (IQQQ, Xetra, en euros)' },
   { id: 'mp', name: 'MP Materials', yahoo: 'MP', type: 'Acción', sec: 'MP', news: 'MP Materials', themes: ['tierras', 'china'] },
   { id: 'rddt', name: 'Reddit', yahoo: 'RDDT', type: 'Acción', sec: 'RDDT', news: 'Reddit RDDT', themes: ['ia', 'fed'] },
@@ -18,7 +17,6 @@ window.DEFAULT_ASSETS = [
   { id: 'pdd', name: 'Pinduoduo (ADR)', yahoo: 'PDD', type: 'Acción', sec: 'PDD', news: 'PDD Holdings Temu', themes: ['china', 'aranceles'] },
   { id: 'googl', name: 'Alphabet (A)', yahoo: 'GOOGL', type: 'Acción', sec: 'GOOGL', news: 'Alphabet Google', themes: ['ia', 'regulacion'] },
   { id: 'wst', name: 'West Pharmaceutical', yahoo: 'WST', type: 'Acción', sec: 'WST', news: 'West Pharmaceutical Services', themes: ['aranceles', 'fed'], isin: 'US9553061055', note: 'West Pharmaceutical Services (WST, NYSE, en dólares): envases y sistemas de inyección para medicamentos.' },
-  { id: 'spcx', name: 'SpaceX', yahoo: 'SPCX', type: 'Acción', sec: 'SPCX', news: 'SpaceX', themes: ['espacio', 'ia', 'fed'], isin: 'US84615Q1031', note: 'Space Exploration Technologies Corp. (SPCX, Nasdaq, en dólares): cohetes y satélites Starlink. Cotiza desde la OPV del 12-jun-2026 a 135 $, así que tiene poco historial.' },
   { id: 'allworld', index: ['^990100-USD-STRD', 'URTH'], indexName: 'el índice MSCI World (muy parecido al FTSE All-World)', name: 'FTSE All-World (Acc)', yahoo: 'VWCE.DE', type: 'ETF', news: 'FTSE All-World bolsa mundial', themes: ['fed', 'aranceles'], isin: 'IE00BK5BQT80', note: 'Vanguard FTSE All-World UCITS ETF (USD) Accumulating (VWCE, Xetra, en euros): unas 4.000 empresas de todo el mundo.' },
   { id: 'sp500', index: ['^GSPC'], indexName: 'el índice S&P 500', name: 'Core S&P 500 (Acc)', yahoo: 'SXR8.DE', type: 'ETF', news: 'S&P 500', themes: ['fed', 'aranceles'], isin: 'IE00B5BMR087', note: 'iShares Core S&P 500 UCITS ETF Acc (SXR8, Xetra, en euros)' },
   { id: 'japan', index: ['^N225'], indexName: 'el Nikkei 225 (bolsa de Japón)', name: 'MSCI Core Japan JPY (Acc)', yahoo: 'LCUJ.DE', type: 'ETF', news: 'bolsa Japón Nikkei', themes: ['japon'], isin: 'LU1781541252', note: 'Amundi Core MSCI Japan UCITS ETF Acc (LCUJ, Xetra, en euros)' },
